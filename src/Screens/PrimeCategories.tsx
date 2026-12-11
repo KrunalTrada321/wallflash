@@ -5,7 +5,8 @@ import { colors } from '../Styling/colors';
 import { useNavigation } from '@react-navigation/native';
 import { useGameInterstitialAd } from '../Components/Useinterstitialad';
 import LinearGradient from 'react-native-linear-gradient';
-import NativeAdCard from '../Components/NativeAdCard';
+import SqareAd from '../Components/SqareAd';
+import { BannerAdSize } from 'react-native-google-mobile-ads';
 
 interface PrimeCategoryItem {
   id: string;
@@ -35,15 +36,15 @@ const PrimeCategories = () => {
   const navigation = useNavigation<any>();
   const { showNaturalAd } = useGameInterstitialAd({ transitionInterval: 2, cooldownSeconds: 40 });
 
-  // Exactly 2 Native Ads in Prime Categories: after Category 3 (index 2) and after Category 7 (index 6)
+  // Exactly 2 Square Ads in Prime Categories: after Category 3 (index 2) and after Category 7 (index 6)
   const feedItems = useMemo<PrimeCategoryFeedItem[]>(() => {
     const list: PrimeCategoryFeedItem[] = [];
     categories.forEach((cat, index) => {
       list.push({ type: 'category', data: cat });
       if (index === 2) {
-        list.push({ type: 'ad', id: 'prime-native-ad-1' });
+        list.push({ type: 'ad', id: 'prime-square-ad-1' });
       } else if (index === 6) {
-        list.push({ type: 'ad', id: 'prime-native-ad-2' });
+        list.push({ type: 'ad', id: 'prime-square-ad-2' });
       }
     });
     return list;
@@ -60,7 +61,7 @@ const PrimeCategories = () => {
     if (item.type === 'ad') {
       return (
         <View style={styles.adContainer}>
-          <NativeAdCard variant="feed" />
+          <SqareAd size={BannerAdSize.MEDIUM_RECTANGLE} />
         </View>
       );
     }

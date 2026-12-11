@@ -284,9 +284,7 @@ const App = () => {
             const currentRoute = navigationRef.getCurrentRoute();
             const routeName = currentRoute?.name;
             const isGame =
-              routeName === 'ZombieAttack' ||
-              routeName === 'TwinsConnect' ||
-              routeName === 'StickmanHook';
+              routeName === 'TwinsConnect';
             AppOpenAdManager.setGameActive(isGame);
           } catch {
             // safe fallback

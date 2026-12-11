@@ -65,8 +65,6 @@ class AppOpenAdService {
         const currentRoute = navigationRef.getCurrentRoute();
         const routeName = (currentRoute?.name || '').toLowerCase();
         if (
-          routeName.includes('zombie') ||
-          routeName.includes('stickman') ||
           routeName.includes('twins') ||
           routeName.includes('game')
         ) {

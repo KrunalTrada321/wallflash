@@ -23,10 +23,15 @@ import LottieView from "lottie-react-native";
 import RNFS from "react-native-fs";
 import CryptoJS from "crypto-js";
 import NetInfo from "@react-native-community/netinfo"; // 🔹 Internet status
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, type NavigationProp } from "@react-navigation/native";
 import ShortBanner from "../Components/ShortBanner";
 
 const { width, height } = Dimensions.get("window");
+
+type VideoNavigation = NavigationProp<{
+  SeasonalImages: undefined;
+  FullVideo: { videoUrl: string; videos: string[] };
+}>;
 
 const VideoScreen = () => {
   const [seasonInfo, setSeasonInfo] = useState<any>(null);
@@ -35,7 +40,7 @@ const VideoScreen = () => {
   const [selectedVideo, setSelectedVideo] = useState<string | null>(null);
   const [videoLoading, setVideoLoading] = useState(true);
   const [isConnected, setIsConnected] = useState<boolean | null>(true);
-  const navigation = useNavigation();
+  const navigation = useNavigation<VideoNavigation>();
 
   useEffect(() => {
     // 🔹 Listen to network status

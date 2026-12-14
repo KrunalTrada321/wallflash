@@ -8,11 +8,10 @@ import { colors } from '../Styling/colors';
 import { scale } from 'react-native-size-matters';
 import HomeScreen from '../Screens/HomeScreen';
 import CategoriesScreen from '../Screens/CategoriesScreen';
-import VideoScreen from '../Screens/VideoScreen';
 import PrimeCategories from '../Screens/PrimeCategories';
 import PremiumWrapper from '../Components/PremiumWrapper';
 import GamesScreen from '../Screens/GamesScreen';
-import TrendingScreen from '../Screens/TrendingScreen';
+import TrendingTabs from './TrendingTabs';
 
 const Tab = createBottomTabNavigator();
 
@@ -143,6 +142,9 @@ const TrendingTabBarButton = (props: any) => {
   return (
     <TouchableOpacity
       activeOpacity={0.88}
+      accessibilityRole="tab"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={props.accessibilityState}
       onPress={props.onPress}
       onLongPress={props.onLongPress}
       style={[
@@ -231,8 +233,9 @@ function MyTabs() {
 
       <Tab.Screen
         name="Trending"
-        component={TrendingScreen}
+        component={TrendingTabs}
         options={{
+          tabBarAccessibilityLabel: 'Trending Festival and Live Wallpapers',
           tabBarButton: (props) => <TrendingTabBarButton {...props} />,
         }}
       />
@@ -270,24 +273,6 @@ function MyTabs() {
           tabBarInactiveTintColor: colors.white,
         }}
       /> */}
-
-
-      {/* <Tab.Screen
-        name="Video"
-        component={VideoScreen}
-        options={{
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons
-              name={focused ? 'flash' : 'flash-outline'}
-              size={scale(26)}
-              color={focused ? colors.flashColor : colors.white}
-            />
-          ),
-          tabBarActiveTintColor: colors.white,
-          tabBarInactiveTintColor: colors.white,
-        }}
-      /> */}
-
 
 
       <Tab.Screen

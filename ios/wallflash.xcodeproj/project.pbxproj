@@ -7,6 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D31608040000000000000101 /* tc_tap.wav in Resources */ = {isa = PBXBuildFile; fileRef = D31608040000000000000001 /* tc_tap.wav */; };
+		D31608040000000000000102 /* tc_step.wav in Resources */ = {isa = PBXBuildFile; fileRef = D31608040000000000000002 /* tc_step.wav */; };
+		D31608040000000000000103 /* tc_connect.wav in Resources */ = {isa = PBXBuildFile; fileRef = D31608040000000000000003 /* tc_connect.wav */; };
+		D31608040000000000000104 /* tc_cut.wav in Resources */ = {isa = PBXBuildFile; fileRef = D31608040000000000000004 /* tc_cut.wav */; };
+		D31608040000000000000105 /* tc_incomplete.wav in Resources */ = {isa = PBXBuildFile; fileRef = D31608040000000000000005 /* tc_incomplete.wav */; };
+		D31608040000000000000106 /* tc_win.wav in Resources */ = {isa = PBXBuildFile; fileRef = D31608040000000000000006 /* tc_win.wav */; };
+		D31608040000000000000107 /* tc_reset.wav in Resources */ = {isa = PBXBuildFile; fileRef = D31608040000000000000007 /* tc_reset.wav */; };
+		D31608040000000000000108 /* SoundModule.m in Sources */ = {isa = PBXBuildFile; fileRef = D31608040000000000000008 /* SoundModule.m */; };
 		00E356F31AD99517003FC87E /* wallflashTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 00E356F21AD99517003FC87E /* wallflashTests.m */; };
 		0C80B921A6F3F58F76C31292 /* libPods-wallflash.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5DCACB8F33CDC322A6C60F78 /* libPods-wallflash.a */; };
 		13B07FBC1A68108700A75B9A /* AppDelegate.mm in Sources */ = {isa = PBXBuildFile; fileRef = 13B07FB01A68108700A75B9A /* AppDelegate.mm */; };
@@ -41,6 +49,15 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		D31608040000000000000001 /* tc_tap.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = tc_tap.wav; path = wallflash/tc_tap.wav; sourceTree = "<group>"; };
+		D31608040000000000000002 /* tc_step.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = tc_step.wav; path = wallflash/tc_step.wav; sourceTree = "<group>"; };
+		D31608040000000000000003 /* tc_connect.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = tc_connect.wav; path = wallflash/tc_connect.wav; sourceTree = "<group>"; };
+		D31608040000000000000004 /* tc_cut.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = tc_cut.wav; path = wallflash/tc_cut.wav; sourceTree = "<group>"; };
+		D31608040000000000000005 /* tc_incomplete.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = tc_incomplete.wav; path = wallflash/tc_incomplete.wav; sourceTree = "<group>"; };
+		D31608040000000000000006 /* tc_win.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = tc_win.wav; path = wallflash/tc_win.wav; sourceTree = "<group>"; };
+		D31608040000000000000007 /* tc_reset.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = tc_reset.wav; path = wallflash/tc_reset.wav; sourceTree = "<group>"; };
+		D31608040000000000000008 /* SoundModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = SoundModule.m; path = wallflash/SoundModule.m; sourceTree = "<group>"; };
+		D31608040000000000000009 /* SoundModule.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = SoundModule.h; path = wallflash/SoundModule.h; sourceTree = "<group>"; };
 		00E356EE1AD99517003FC87E /* wallflashTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = wallflashTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		00E356F11AD99517003FC87E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		00E356F21AD99517003FC87E /* wallflashTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = wallflashTests.m; sourceTree = "<group>"; };
@@ -122,6 +139,15 @@
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB71A68108700A75B9A /* main.m */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
+				D31608040000000000000008 /* SoundModule.m */,
+				D31608040000000000000009 /* SoundModule.h */,
+				D31608040000000000000001 /* tc_tap.wav */,
+				D31608040000000000000002 /* tc_step.wav */,
+				D31608040000000000000003 /* tc_connect.wav */,
+				D31608040000000000000004 /* tc_cut.wav */,
+				D31608040000000000000005 /* tc_incomplete.wav */,
+				D31608040000000000000006 /* tc_win.wav */,
+				D31608040000000000000007 /* tc_reset.wav */,
 			);
 			name = wallflash;
 			sourceTree = "<group>";
@@ -296,6 +322,13 @@
 			files = (
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
+				D31608040000000000000101 /* tc_tap.wav in Resources */,
+				D31608040000000000000102 /* tc_step.wav in Resources */,
+				D31608040000000000000103 /* tc_connect.wav in Resources */,
+				D31608040000000000000104 /* tc_cut.wav in Resources */,
+				D31608040000000000000105 /* tc_incomplete.wav in Resources */,
+				D31608040000000000000106 /* tc_win.wav in Resources */,
+				D31608040000000000000107 /* tc_reset.wav in Resources */,
 				FEF970C4E40D468B95C19B4C /* Poppins-Black.ttf in Resources */,
 				F125DCC4D1B14E02952CD8A9 /* Poppins-BlackItalic.ttf in Resources */,
 				864CAE04384F4B2692B492EE /* Poppins-Bold.ttf in Resources */,
@@ -461,6 +494,7 @@
 			files = (
 				13B07FBC1A68108700A75B9A /* AppDelegate.mm in Sources */,
 				13B07FC11A68108700A75B9A /* main.m in Sources */,
+				D31608040000000000000108 /* SoundModule.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -146,6 +146,8 @@ android {
 
     namespace "com.wallflash"
 
+    sourceSets.main.assets.srcDir file("../../src/assets/game/open-city/runtime")
+
     defaultConfig {
         applicationId "com.wallflash"
         minSdkVersion rootProject.ext.minSdkVersion

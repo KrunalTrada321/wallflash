@@ -2,10 +2,19 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" /> 
     <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
     <uses-permission android:name="com.android.vending.BILLING" />
+
+    <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
+
+    <queries>
+        <intent>
+            <action android:name="android.service.wallpaper.WallpaperService" />
+        </intent>
+    </queries>
 
     <supports-screens
         android:smallScreens="true"
@@ -33,6 +42,23 @@
 <receiver
     android:name="com.RNFetchBlob.DownloadReceiver"
     android:exported="false" />
+
+      <service
+        android:name=".VideoWallpaperService"
+        android:label="@string/video_wallpaper_name"
+        android:permission="android.permission.BIND_WALLPAPER"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.service.wallpaper.WallpaperService" />
+        </intent-filter>
+        <meta-data
+            android:name="android.service.wallpaper"
+            android:resource="@xml/video_wallpaper" />
+      </service>
+
+      <activity
+        android:name=".VideoWallpaperActivity"
+        android:exported="false" />
 
       <activity
         android:name=".MainActivity"

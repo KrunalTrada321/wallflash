@@ -1,7 +1,6 @@
 import * as React from 'react';
-import { Alert, Animated, Image, Linking, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { CommonActions, NavigationContainer, useNavigation } from '@react-navigation/native';
-import { Button } from '@react-navigation/elements';
+import { Animated, Image, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { createDrawerNavigator } from '@react-navigation/drawer';
 import MyTabs from './BottomTab';
 import { scale } from 'react-native-size-matters';
@@ -14,12 +13,17 @@ import VersionCheck from 'react-native-version-check';
 
 const Drawer = createDrawerNavigator();
 
+type DrawerLinks = NavigationProp<{
+  FavoritesScreen: undefined;
+  AboutScreen: undefined;
+  TermsPrivacy: undefined;
+}>;
 
 
-const CustomDrawerContent = (props) => {
+const CustomDrawerContent = () => {
 
 
-  const navigation = useNavigation();
+  const navigation = useNavigation<DrawerLinks>();
   const [favPressed, setFavPressed] = React.useState(false);
 
 
@@ -40,7 +44,7 @@ const CustomDrawerContent = (props) => {
         console.log("Share dismissed");
       }
     } catch (error) {
-      console.error(error.message);
+      console.error(error);
     }
   };
 
@@ -161,14 +165,17 @@ const MyDrawer = () => {
   const borderColorAnim = React.useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    Animated.loop(
+    const animation = Animated.loop(
       Animated.timing(borderColorAnim, {
         toValue: 1,
         duration: 30000,
         useNativeDriver: false,
+        isInteraction: false,
       })
-    ).start();
-  }, []);
+    );
+    animation.start();
+    return () => animation.stop();
+  }, [borderColorAnim]);
 
   const borderColor = borderColorAnim.interpolate({
     inputRange: [0, 0.2, 0.4, 0.6, 0.8, 1],
@@ -177,7 +184,7 @@ const MyDrawer = () => {
 
   return (
     <Drawer.Navigator
-      drawerContent={(props) => <CustomDrawerContent {...props} />} // ✅ Inject custom drawer 
+      drawerContent={() => <CustomDrawerContent />}
       screenOptions={{
         drawerStyle: {
           backgroundColor: colors.white, // Set background color
@@ -188,7 +195,7 @@ const MyDrawer = () => {
           marginVertical: scale(8),
           overflow: 'hidden', // Ensures content inside respects border radius
         },
-        sceneContainerStyle: {
+        sceneStyle: {
           backgroundColor: 'transparent', // Ensures transparency outside the drawer
         },
         headerStyle: {

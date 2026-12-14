@@ -9,6 +9,8 @@ class SoundEffectsService {
   private listeners: Set<(muted: boolean) => void> = new Set();
   private isInitialized: boolean = false;
   private lastHeadshotTime: number = 0;
+  private lastStepTime = 0;
+  private muteRevision = 0;
 
   constructor() {
     this.init();
@@ -16,17 +18,16 @@ class SoundEffectsService {
 
   public async init() {
     if (this.isInitialized) return;
+    this.isInitialized = true;
+    const revision = this.muteRevision;
     try {
       const stored = await AsyncStorage.getItem(SOUND_STORAGE_KEY);
-      if (stored !== null) {
-        this.muted = stored === 'false';
-      } else {
-        this.muted = false; // Enabled by default
-      }
+      if (revision !== this.muteRevision) return;
+      this.muted = stored === 'false';
       this.syncNativeMute();
-      this.isInitialized = true;
+      this.listeners.forEach(listener => listener(this.muted));
     } catch {
-      this.muted = false;
+      // Keep the current preference if storage is unavailable.
     }
   }
 
@@ -45,14 +46,16 @@ class SoundEffectsService {
   }
 
   public async setMuted(muted: boolean) {
+    this.muteRevision++;
     this.muted = muted;
     this.syncNativeMute();
+    if (muted) this.stopAll();
+    this.listeners.forEach(listener => listener(muted));
     try {
       await AsyncStorage.setItem(SOUND_STORAGE_KEY, (!muted).toString());
     } catch (err) {
       console.warn('[SoundEffects] setMuted storage error:', err);
     }
-    this.listeners.forEach(cb => cb(this.muted));
   }
 
   public async toggleMute(): Promise<boolean> {
@@ -94,14 +97,14 @@ class SoundEffectsService {
    */
   public playStep(stepIndex: number = 0) {
     if (this.muted) return;
+    const now = Date.now();
+    if (now - this.lastStepTime < 55) return;
+    this.lastStepTime = now;
     try {
-      // Dynamic pitch: rises from 1.0 up to 1.7
-      const rate = Math.min(1.7, 1.0 + (stepIndex % 14) * 0.05);
+      const notes = [1, 1.122, 1.26, 1.498, 1.682];
+      const rate = notes[stepIndex % notes.length];
       if (SoundModule?.playSound) {
-        SoundModule.playSound('step', rate, 0.6);
-      }
-      if (Platform.OS === 'android') {
-        Vibration.vibrate(8);
+        SoundModule.playSound('step', rate, 0.48);
       }
     } catch (e) {
       // safe fallback

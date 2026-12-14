@@ -7,10 +7,14 @@ const { wrapWithReanimatedMetroConfig } = require('react-native-reanimated/metro
  *
  * @type {import('metro-config').MetroConfig}
  */
+const defaultConfig = getDefaultConfig(__dirname);
 const config = {
     resetCache: true,
+    resolver: {
+        assetExts: [...defaultConfig.resolver.assetExts, 'glb'],
+    },
 };
 
 module.exports = wrapWithReanimatedMetroConfig(
-    mergeConfig(getDefaultConfig(__dirname), config)
-  ); 
+    mergeConfig(defaultConfig, config)
+  );

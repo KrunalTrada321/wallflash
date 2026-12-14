@@ -1,6 +1,6 @@
-import { View, Text } from 'react-native';
 import React from 'react';
-import { createStackNavigator } from '@react-navigation/stack';
+import { Platform } from 'react-native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import MyDrawer from './Drawer';
 import FullImageScreen from '../Screens/FullImageScreen';
 import CategoryImages from '../Screens/CategoryImages';
@@ -10,85 +10,34 @@ import TermsPrivacy from '../Screens/TermsPrivacy';
 import LeadScreen from '../Screens/LeadScreen';
 import FullVideoScreen from '../Screens/FullVideoScreen';
 import PrimeImages from '../Screens/PrimeImages';
-import MyTabs from './BottomTab';
 import SeasonalImages from '../Screens/SeasonalImages';
 import PrimeCategories from '../Screens/PrimeCategories';
 import TwinsConnect from '../Screens/games/TwinsConnect';
 
-const Stack = createStackNavigator();
+const Stack = createNativeStackNavigator();
 
-const StackNav = () => {
-    return (
-        <Stack.Navigator screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="Drawer" component={MyDrawer} />
-            <Stack.Screen name="FullImageScreen" component={FullImageScreen}
-                options={{
-                    animation: 'scale_from_center',
-                    transitionSpec: {
-                        open: { animation: 'timing', config: { duration: 300 } },
-                        close: { animation: 'timing', config: { duration: 300 } },
-                    },
-                }}
-            />
-            <Stack.Screen name="CategoryImages" component={CategoryImages} />
-            <Stack.Screen name="PrimeImages" component={PrimeImages} />
-            <Stack.Screen name="PrimeCategories" component={PrimeCategories} />
-
-            <Stack.Screen name="FavoritesScreen" component={FavoritesScreen} options={{
-                animation: 'slide_from_right',
-                transitionSpec: {
-                    open: { animation: 'timing', config: { duration: 500 } },
-                    close: { animation: 'timing', config: { duration: 500 } },
-                },
-            }} />
-            <Stack.Screen name="AboutScreen" component={AboutScreen}
-                options={{
-                    animation: 'slide_from_right',
-                    transitionSpec: {
-                        open: { animation: 'timing', config: { duration: 500 } },
-                        close: { animation: 'timing', config: { duration: 500 } },
-                    },
-                }} />
-            <Stack.Screen name="TermsPrivacy" component={TermsPrivacy}
-                options={{
-                    animation: 'slide_from_right',
-                    transitionSpec: {
-                        open: { animation: 'timing', config: { duration: 500 } },
-                        close: { animation: 'timing', config: { duration: 500 } },
-                    },
-                }} />
-            <Stack.Screen name="LeadScreen" component={LeadScreen} />
+const StackNav = () => (
+    <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+        <Stack.Screen name="Drawer" component={MyDrawer} />
+        <Stack.Screen name="FullImageScreen" component={FullImageScreen} options={{ animation: 'fade' }} />
+        <Stack.Screen name="CategoryImages" component={CategoryImages} />
+        <Stack.Screen name="PrimeImages" component={PrimeImages} />
+        <Stack.Screen name="PrimeCategories" component={PrimeCategories} />
+        <Stack.Screen name="FavoritesScreen" component={FavoritesScreen} />
+        <Stack.Screen name="AboutScreen" component={AboutScreen} />
+        <Stack.Screen name="TermsPrivacy" component={TermsPrivacy} />
+        <Stack.Screen name="LeadScreen" component={LeadScreen} />
+        <Stack.Screen name="FullVideo" component={FullVideoScreen} options={{ animation: 'fade' }} />
+        <Stack.Screen name="SeasonalImages" component={SeasonalImages} options={{ animation: 'fade' }} />
+        <Stack.Screen name="TwinsConnect" component={TwinsConnect} options={{ animation: 'fade' }} />
+        {Platform.OS === 'android' && (
             <Stack.Screen
-                name="FullVideo"
-                component={FullVideoScreen}
-                options={{
-                    animation: 'scale_from_center',
-                    transitionSpec: {
-                        open: { animation: 'timing', config: { duration: 500 } },
-                        close: { animation: 'timing', config: { duration: 500 } },
-                    },
-                }}
+                name="OpenCityGame"
+                getComponent={() => require('../Screens/games/OpenCityGame').default}
+                options={{ animation: 'fade', gestureEnabled: false }}
             />
-            <Stack.Screen name="SeasonalImages" component={SeasonalImages}
-                options={{
-                    animation: 'scale_from_center',
-                    transitionSpec: {
-                        open: { animation: 'timing', config: { duration: 300 } },
-                        close: { animation: 'timing', config: { duration: 300 } },
-                    },
-                }} />
-            <Stack.Screen name="TwinsConnect" component={TwinsConnect}
-                options={{
-                    animation: 'fade',
-                    transitionSpec: {
-                        open: { animation: 'timing', config: { duration: 400 } },
-                        close: { animation: 'timing', config: { duration: 400 } },
-                    },
-                }} />
-
-
-        </Stack.Navigator>
-    );
-};
+        )}
+    </Stack.Navigator>
+);
 
 export default StackNav;

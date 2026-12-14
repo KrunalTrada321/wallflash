@@ -2,7 +2,6 @@ import React, { useState, useEffect } from "react";
 import {
   View,
   ActivityIndicator,
-  Dimensions,
   TouchableOpacity,
   Text,
   StyleSheet,
@@ -19,8 +18,7 @@ import { scale } from "react-native-size-matters";
 import { showMessage } from "react-native-flash-message";
 import GameSound from "../Utils/GameSoundEffects";
 import { useGameInterstitialAd } from "../Components/Useinterstitialad";
-
-const { width, height } = Dimensions.get("window");
+import { useLiveWallpaper, wallpaper } from "../Utils/Wallpaper";
 
 const FullVideoScreen = ({ route, navigation }: any) => {
   const { videoUrl, videos } = route.params;
@@ -36,6 +34,7 @@ const FullVideoScreen = ({ route, navigation }: any) => {
 
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState(0);
+  const { settingLiveWallpaper, setLiveWallpaper } = useLiveWallpaper();
 
   const currentVideo = videos[currentIndex];
 
@@ -158,7 +157,7 @@ const FullVideoScreen = ({ route, navigation }: any) => {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.primary }}>
+    <View style={{ flex: 1, backgroundColor: colors.black }}>
       <TouchableOpacity
         activeOpacity={1}
         style={{ flex: 1 }}
@@ -166,10 +165,10 @@ const FullVideoScreen = ({ route, navigation }: any) => {
       >
         <Video
           source={{ uri: currentVideo }}
-          style={{ width, height: height - 100 }}
-          resizeMode="contain"
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
           repeat
-          paused={paused}
+          paused={paused || settingLiveWallpaper}
           onLoadStart={() => setVideoLoading(true)}
           onLoad={() => setVideoLoading(false)}
           onBuffer={({ isBuffering }) => setBuffering(isBuffering)}
@@ -181,11 +180,8 @@ const FullVideoScreen = ({ route, navigation }: any) => {
           <ActivityIndicator
             size="large"
             color={colors.redLight}
-            style={{
-              position: "absolute",
-              top: height / 2 - 80,
-              left: width / 2 - 20,
-            }}
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
           />
         )}
 
@@ -215,8 +211,21 @@ const FullVideoScreen = ({ route, navigation }: any) => {
       >
         <Icon name="close" size={25} color={colors.primary} />
       </TouchableOpacity>
-  
- 
+
+      {wallpaper && currentVideo && (
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={styles.liveWallpaperButton}
+          disabled={settingLiveWallpaper}
+          onPress={() => setLiveWallpaper(currentVideo)}
+        >
+          {settingLiveWallpaper && <ActivityIndicator size="small" color={colors.white} />}
+          <Text style={styles.liveWallpaperText}>
+            {settingLiveWallpaper ? "Preparing wallpaper…" : "Set Live Wallpaper"}
+          </Text>
+        </TouchableOpacity>
+      )}
+
       {/* Bottom Controls */}
       <View style={styles.bottomBar}>
         {/* Prev */}
@@ -302,6 +311,23 @@ const styles = StyleSheet.create({
   },
   controlButton: {
     padding: 10,
+  },
+  liveWallpaperButton: {
+    position: "absolute",
+    bottom: 68,
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 24,
+    backgroundColor: colors.primary,
+  },
+  liveWallpaperText: {
+    color: colors.white,
+    fontSize: 15,
+    fontWeight: "600",
   },
   centerIcon: {
     position: "absolute",

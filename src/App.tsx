@@ -283,8 +283,7 @@ const App = () => {
           try {
             const currentRoute = navigationRef.getCurrentRoute();
             const routeName = currentRoute?.name;
-            const isGame =
-              routeName === 'TwinsConnect';
+            const isGame = routeName === 'TwinsConnect' || routeName === 'OpenCityGame';
             AppOpenAdManager.setGameActive(isGame);
           } catch {
             // safe fallback

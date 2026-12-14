@@ -28,6 +28,7 @@ class MainApplication : Application(), ReactApplication {
               // add(MyReactNativePackage())
                  add(SplashScreenReactPackage())  
                  add(SoundPackage())  
+                 add(WallpaperPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

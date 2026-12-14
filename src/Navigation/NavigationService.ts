@@ -1,5 +1,5 @@
 // NavigationService.ts
-import { createNavigationContainerRef } from '@react-navigation/native';
+import { createNavigationContainerRef, StackActions } from '@react-navigation/native';
 
 export const navigationRef = createNavigationContainerRef<any>();
 
@@ -18,6 +18,7 @@ export function navigateToLastTab() {
  * - "gamescreen" | "games"
  * - "imagesscreen" | "images" | "home"
  * - "trendingscreen" | "trending"
+ * - "videowallpapers" | "livewallpapers"
  * - "categoriesscreen" | "categories"
  * - "premiumscreen" | "premium"
  */
@@ -44,7 +45,15 @@ export function navigateFromNotification(screenInput?: string, params?: any) {
       ) {
         navigationRef.navigate('WallFlash', { screen: 'Home' });
       } else if (normalized === 'trendingscreen' || normalized === 'trending') {
-        navigationRef.navigate('WallFlash', { screen: 'Trending' });
+        navigationRef.dispatch(StackActions.popTo('Drawer', {
+          screen: 'WallFlash',
+          params: { screen: 'Trending', params: { screen: 'TrendingFestival' } },
+        }));
+      } else if (normalized === 'videowallpapers' || normalized === 'livewallpapers') {
+        navigationRef.dispatch(StackActions.popTo('Drawer', {
+          screen: 'WallFlash',
+          params: { screen: 'Trending', params: { screen: 'LiveWallpapers' } },
+        }));
       } else if (
         normalized === 'categoriesscreen' ||
         normalized === 'categories' ||

@@ -23,13 +23,13 @@ import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityI
 import { scale } from "react-native-size-matters";
 import RNFS from "react-native-fs";
 import RNFetchBlob from "rn-fetch-blob";
-import { applyWallpaper } from "@codeooze/react-native-wallpaper-manager";
 import { showMessage } from "react-native-flash-message";
 import FlashMessage from "react-native-flash-message";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import LinearGradient from "react-native-linear-gradient";
 import GameSound from "../Utils/GameSoundEffects";
 import FavoritesManager from "../Utils/FavoritesManager";
+import { wallpaper, type WallpaperTarget } from "../Utils/Wallpaper";
 import FullPreviewBannerAd from "../Components/FullPreviewBannerAd";
 import { checkIsPremiumUser, useGameInterstitialAd } from "../Components/Useinterstitialad";
 
@@ -452,15 +452,15 @@ const FullImageScreen = () => {
   };
 
 
-  const setWallpaper = async (type: any) => {
+  const setWallpaper = async (type: WallpaperTarget) => {
+    if (!wallpaper || !currentImageUri || isSettingWallpaper) return;
+
     try {
       GameSound.playClick();
       hidePopup();
       setisSettingWallpaper(true);
-      console.log("Setting wallpaper:", type);
 
-      await applyWallpaper(currentImageUri, type);
-      setisSettingWallpaper(false);
+      await wallpaper.setImageWallpaper(currentImageUri, type);
       GameSound.playSetWallpaperSuccess();
       showMessage({
         message: "Success",
@@ -474,13 +474,14 @@ const FullImageScreen = () => {
       }, 300);
 
     } catch (error) {
-      setisSettingWallpaper(false);
       showMessage({
         message: "Error",
-        description: "Failed to set wallpaper",
+        description: error instanceof Error ? error.message : "Failed to set wallpaper",
         type: "danger",
         style: { borderRadius: 15, marginTop: scale(20), marginHorizontal: scale(20) },
       });
+    } finally {
+      setisSettingWallpaper(false);
     }
   };
 
@@ -611,7 +612,7 @@ const FullImageScreen = () => {
                     <Image 
                       source={{ uri: item.uri }} 
                       style={{ width, height: screenHeight }} 
-                      resizeMode="cover" 
+                      resizeMode="cover"
                     />
                   </Animated.View>
                 </View>
@@ -687,9 +688,9 @@ const FullImageScreen = () => {
           style={styles.setWallpaperButton}
           onLayout={onButtonContainerLayout}
         >
-          <Animated.View style={{ transform: [{ scale: buttonScale }] }}>
+          {wallpaper && <Animated.View style={{ transform: [{ scale: buttonScale }] }}>
             <View onLayout={onSetWallpaperBtnLayout}>
-              <TouchableOpacity activeOpacity={0.60} onPress={showPopup}>
+              <TouchableOpacity activeOpacity={0.60} onPress={showPopup} disabled={isSettingWallpaper || !currentImageUri}>
                 <View style={styles.glassButton}>
                   {isSettingWallpaper ? (
                     <View style={{ flexDirection: "row" }}>
@@ -702,7 +703,7 @@ const FullImageScreen = () => {
                 </View>
               </TouchableOpacity>
             </View>
-          </Animated.View>
+          </Animated.View>}
 
           <TouchableOpacity activeOpacity={0.60} onPress={downloadImage} disabled={isDownloading}>
             <View style={[styles.glassButton, { marginLeft: scale(10), paddingHorizontal: scale(12) }]}>
@@ -917,4 +918,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default FullImageScreen 
+export default FullImageScreen;

@@ -1,6 +1,9 @@
 {
   "name": "wallflash",
   "displayName": "wallflash",
+  "openCity": {
+    "rewardedAdUnitId": ""
+  },
   "react-native-google-mobile-ads": {
   "android_app_id": "ca-app-pub-7105708210867722~4144239072"
 }

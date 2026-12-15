@@ -1,24 +1,57 @@
 import {MMKV} from 'react-native-mmkv';
-import {DELIVERY_REWARD, DELIVERY_SECONDS, MAX_ENGINE_LEVEL} from './simulation';
+import {DELIVERY_REWARD, DELIVERY_SECONDS, HARBOR_REWARD, MAX_ENGINE_LEVEL, type HarborStage} from './simulation';
+import {CAMPAIGN, MISSION_IDS, VEHICLE_IDS, VEHICLES, type MissionId, type Parking, type VehicleId} from './campaign';
+
+export type ActiveJob = {id: MissionId; attempt: number; checkpoint: number; remaining: number};
+type Receipt = {id: string; description: string; coins: number};
+export type OwnedPickup = Parking & {vehicle: VehicleId};
+export const AD_COINS = 40;
+export const AD_DAILY_LIMIT = 3;
 
 export type Progress = {
   version: 1;
   cash: number;
+  arcadeBest: number;
   deliveries: number;
   engineLevel: number;
   bestSeconds: number | null;
   lastSuccessfulAttempt: number;
   muted: boolean;
+  harborStage: HarborStage;
+  graphics: 'balanced' | 'performance';
+  completed: MissionId[];
+  records: Partial<Record<MissionId, number>>;
+  medals: MissionId[];
+  owned: VehicleId[];
+  history: Receipt[];
+  receivedAds: string[];
+  adDay: string;
+  adCount: number;
+  activeJob: ActiveJob | null;
+  pickup: OwnedPickup | null;
 };
 
 export const initialProgress: Progress = {
   version: 1,
   cash: 0,
+  arcadeBest: 0,
   deliveries: 0,
   engineLevel: 0,
   bestSeconds: null,
   lastSuccessfulAttempt: 0,
   muted: false,
+  harborStage: 'pickup',
+  graphics: 'balanced',
+  completed: [],
+  records: {},
+  medals: [],
+  owned: ['ferrari'],
+  history: [],
+  receivedAds: [],
+  adDay: '',
+  adCount: 0,
+  activeJob: null,
+  pickup: null,
 };
 
 const PROGRESS_KEY = 'progress';
@@ -43,14 +76,45 @@ export function decodeProgress(raw: string | undefined): Progress {
       return initialProgress;
     }
     const best = saved.bestSeconds;
+    const completed = Array.isArray(saved.completed) ? MISSION_IDS.filter(id => saved.completed?.includes(id)) : [];
+    if (saved.completed === undefined && saved.harborStage === 'complete') completed.push('handoff');
+    if (saved.completed === undefined && unsignedInteger(saved.deliveries) > 0) completed.push('checkpoint');
+    const owned = VEHICLE_IDS.filter(id => id === 'ferrari' || Array.isArray(saved.owned) && saved.owned.includes(id));
+    const active = saved.activeJob;
+    const pickup = saved.pickup;
+    const records: Progress['records'] = {};
+    for (const id of MISSION_IDS) {
+      const time = saved.records?.[id] ?? (id === 'checkpoint' ? best : null);
+      if (typeof time === 'number' && time > 0 && time <= CAMPAIGN[id].seconds) records[id] = time;
+    }
     return {
       version: 1,
       cash: unsignedInteger(saved.cash),
+      arcadeBest: unsignedInteger(saved.arcadeBest),
       deliveries: unsignedInteger(saved.deliveries),
       engineLevel: Math.min(MAX_ENGINE_LEVEL, unsignedInteger(saved.engineLevel)),
       bestSeconds: typeof best === 'number' && best > 0 && best <= DELIVERY_SECONDS ? best : null,
       lastSuccessfulAttempt: unsignedInteger(saved.lastSuccessfulAttempt),
       muted: saved.muted === true,
+      harborStage: saved.harborStage === 'drive' || saved.harborStage === 'handoff' || saved.harborStage === 'complete'
+        ? saved.harborStage : 'pickup',
+      graphics: saved.graphics === 'performance' ? 'performance' : 'balanced',
+      completed,
+      records,
+      medals: Array.isArray(saved.medals) ? MISSION_IDS.filter(id => saved.medals?.includes(id)) : [],
+      owned,
+      history: Array.isArray(saved.history) ? saved.history.filter(entry => entry && typeof entry.id === 'string' &&
+        typeof entry.description === 'string' && Number.isSafeInteger(entry.coins)).slice(0, 14) : [],
+      receivedAds: Array.isArray(saved.receivedAds) ? saved.receivedAds.filter(id => typeof id === 'string') : [],
+      adDay: typeof saved.adDay === 'string' ? saved.adDay : '',
+      adCount: Math.min(AD_DAILY_LIMIT, unsignedInteger(saved.adCount)),
+      activeJob: active && MISSION_IDS.includes(active.id) && unsignedInteger(active.attempt) > 0 &&
+        active.checkpoint >= 0 && (active.id === 'handoff' || active.checkpoint < CAMPAIGN[active.id].objectives.length) &&
+        Number.isInteger(active.checkpoint) && Number.isFinite(active.remaining)
+        ? {...active, remaining: Math.max(0, Math.min(CAMPAIGN[active.id].seconds, active.remaining))} : null,
+      pickup: pickup && owned.includes(pickup.vehicle) &&
+        [pickup.x, pickup.z, pickup.yaw].every(Number.isFinite) &&
+        pickup.x >= -404 && pickup.x <= 150 && Math.abs(pickup.z) <= 240 ? pickup : null,
     };
   } catch {
     return initialProgress;
@@ -76,6 +140,57 @@ export function recordDelivery(progress: Progress, attempt: number, seconds: num
     lastSuccessfulAttempt: attempt,
     bestSeconds: Math.min(progress.bestSeconds ?? seconds, seconds),
   };
+}
+
+export function recordHarborProgress(progress: Progress, stage: HarborStage): Progress {
+  const order: readonly HarborStage[] = ['pickup', 'drive', 'handoff', 'complete'];
+  if (order.indexOf(stage) <= order.indexOf(progress.harborStage)) return progress;
+  const advanced = {...progress, harborStage: stage};
+  if (stage !== 'complete' || progress.completed.includes('handoff')) return advanced;
+  return appendReceipt({...advanced, completed: [...progress.completed, 'handoff']},
+    {id: 'first-handoff', description: 'Harbor Handoff', coins: HARBOR_REWARD});
+}
+
+function appendReceipt(progress: Progress, receipt: Receipt): Progress {
+  return {...progress, cash: progress.cash + receipt.coins, history: [receipt, ...progress.history].slice(0, 14)};
+}
+
+export function finishJob(progress: Progress, id: MissionId, attempt: number, time: number): Progress {
+  if (attempt <= progress.lastSuccessfulAttempt) return progress;
+  const first = !progress.completed.includes(id);
+  const mission = CAMPAIGN[id];
+  const medal = mission.seconds > 0 && time <= mission.seconds * 0.67 && !progress.medals.includes(id);
+  const next = {
+    ...progress, activeJob: null, lastSuccessfulAttempt: attempt,
+    completed: first ? [...progress.completed, id] : progress.completed,
+    harborStage: id === 'handoff' ? 'complete' as const : progress.harborStage,
+    deliveries: progress.deliveries + (id === 'checkpoint' ? 1 : 0),
+    bestSeconds: id === 'checkpoint' ? Math.min(progress.bestSeconds ?? time, time) : progress.bestSeconds,
+    records: mission.seconds > 0 ? {...progress.records, [id]: Math.min(progress.records[id] ?? time, time)} : progress.records,
+    medals: medal ? [...progress.medals, id] : progress.medals,
+  };
+  const paid = appendReceipt(next, {
+    id: first ? 'first-' + id : 'run-' + attempt,
+    description: mission.name,
+    coins: first ? mission.reward : id === 'checkpoint' ? 35 : Math.round(mission.reward / 4),
+  });
+  return medal ? appendReceipt(paid, {id: 'medal-' + id, description: mission.name + ' time medal', coins: 25}) : paid;
+}
+
+export function purchaseVehicle(progress: Progress, id: VehicleId): Progress {
+  const vehicle = VEHICLES[id];
+  if (progress.owned.includes(id) || progress.cash < vehicle.price ||
+    vehicle.unlock && !progress.completed.includes(vehicle.unlock)) return progress;
+  return appendReceipt({...progress, owned: [...progress.owned, id]},
+    {id: 'buy-' + id, description: vehicle.name, coins: -vehicle.price});
+}
+
+export function creditRewardedAd(progress: Progress, day: string, id: string): Progress {
+  if (progress.receivedAds.includes(id)) return progress;
+  const count = progress.adDay === day ? progress.adCount : 0;
+  if (count >= AD_DAILY_LIMIT || day < progress.adDay) return progress;
+  return appendReceipt({...progress, adDay: day, adCount: count + 1, receivedAds: [...progress.receivedAds, id]},
+    {id: 'ad-' + id, description: 'Rewarded ad', coins: AD_COINS});
 }
 
 export function enginePrice(level: number) {

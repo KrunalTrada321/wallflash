@@ -1,35 +1,45 @@
-import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AppState,
   BackHandler,
   Pressable,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import {useFocusEffect, useIsFocused, useNavigation} from '@react-navigation/native';
-import {GestureHandlerRootView} from 'react-native-gesture-handler';
-import {useSharedValue as useUIValue} from 'react-native-reanimated';
+import {Gesture, GestureDetector, GestureHandlerRootView} from 'react-native-gesture-handler';
+import Animated, {useAnimatedStyle, useSharedValue as useUIValue, type SharedValue} from 'react-native-reanimated';
 import {useSharedValue} from 'react-native-worklets-core';
 import DeviceInfo from 'react-native-device-info';
 import Orientation from 'react-native-orientation-locker';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
-import CityScene, {type GameHud} from '../../Games/OpenCity/CityScene';
+import CityScene, {type GameHud, type JobCommand, type VehicleCommand} from '../../Games/OpenCity/CityScene';
 import GameControls from '../../Games/OpenCity/GameControls';
 import CityLoading from '../../Games/OpenCity/CityLoading';
-import {FullCityMap, Minimap} from '../../Games/OpenCity/CityMap';
+import ArcadeCabinet from '../../Games/OpenCity/ArcadeCabinet';
+import {FullCityMap, Minimap, type MapViewport} from '../../Games/OpenCity/CityMap';
+import {findStreetRoute, harborWaypoint, type Waypoint} from '../../Games/OpenCity/navigation';
 import {useGameAudio, type AudioCue, type CueEvent} from '../../Games/OpenCity/audio';
 import city from '../../Games/OpenCity/waterfront.json';
+import {AIR_PADS, CAMPAIGN, DEPOT, MISSION_IDS, VEHICLES, VEHICLE_IDS, missionUnlocked,
+  type MissionId, type VehicleId} from '../../Games/OpenCity/campaign';
+import {rewardDay, useCoinReward} from '../../Games/OpenCity/rewarded';
 import {
+  AD_COINS,
+  AD_DAILY_LIMIT,
+  creditRewardedAd,
+  finishJob,
   initialProgress,
+  purchaseVehicle,
   readProgress,
-  recordDelivery,
+  recordHarborProgress,
   saveProgress,
   type Progress,
 } from '../../Games/OpenCity/progress';
-import {DELIVERY_REWARD, DELIVERY_SECONDS} from '../../Games/OpenCity/simulation';
 import {WEAPONS, weaponInfo, type StreetAction, type Weapon} from '../../Games/OpenCity/streetLife';
 
 const GameScene = memo(CityScene);
@@ -37,10 +47,13 @@ const MINT = '#8ce9e3';
 const INK = '#221425';
 const WHITE = '#fff5fb';
 const PINK = '#ff9ecb';
-const WEAPON_ICON = {fists: 'hand-left', pulse: 'flash', scatter: 'apps'};
+const WEAPON_ICON = {fists: 'hand-left', gun: 'locate'};
+const PAD_NAMES = ['Harbor helipad', 'Hillview helipad', 'Lighthouse helipad'];
+const FLEET_DEPOT: Waypoint = {...DEPOT, id: 'depot', name: 'West Depot', icon: 'car-sport-outline'};
+const BOAT_DEPOT: Waypoint = {x: 81, z: 55, id: 'dock', name: 'Ferry docks', icon: 'boat-outline'};
 
-type Overlay = 'pause' | 'result' | 'map' | null;
-type Result = {attempt: number; completed: boolean; time: number; paid: boolean};
+type Overlay = 'pause' | 'result' | 'map' | 'briefing' | 'wallet' | 'fleet' | 'arcade' | null;
+type Result = {id: MissionId; attempt: number; checkpoint: number; completed: boolean; time: number; paid: boolean; coins: number};
 
 function Action({title, icon, onPress, secondary = false}: {
   title: string;
@@ -63,20 +76,39 @@ function Action({title, icon, onPress, secondary = false}: {
   );
 }
 
-function HudButton({icon, label, onPress, marked = false, caption}: {
+function HudButton({icon, label, onPress, marked = false, caption, primary = false}: {
   icon: string;
   label: string;
   onPress: () => void;
   marked?: boolean;
   caption?: string;
+  primary?: boolean;
 }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
       style={({pressed}) => [styles.iconButton, caption && styles.captionButton, marked && styles.selectedControl,
+        primary && styles.primaryControl,
         pressed && styles.dimmed]}>
       <Ionicons name={icon} size={22} color={marked ? INK : WHITE} />
       {caption && <Text style={[styles.buttonCaption, marked && styles.darkCaption]}>{caption}</Text>}
     </Pressable>
+  );
+}
+
+function RifleTrigger({trigger, tap}: {trigger: SharedValue<{held: boolean; id: number}>; tap: () => void}) {
+  const gesture = useMemo(() => Gesture.LongPress().minDuration(0).maxDistance(90).shouldCancelWhenOutside(false)
+    .onBegin(() => {trigger.value = {held: true, id: trigger.value.id + 1};})
+    .onFinalize(() => {trigger.value = {held: false, id: trigger.value.id};}), [trigger]);
+  const pressed = useAnimatedStyle(() => ({opacity: trigger.value.held ? 0.72 : 1}), [trigger]);
+  return (
+    <GestureDetector gesture={gesture}>
+      <Animated.View accessible accessibilityRole="button" accessibilityLabel="Fire AK rifle. Hold for automatic fire."
+        accessibilityActions={[{name: 'activate'}]} onAccessibilityAction={tap}
+        style={[styles.iconButton, styles.captionButton, styles.selectedControl, styles.primaryControl, pressed]}>
+        <Ionicons name="locate" size={28} color={INK} />
+        <Text style={[styles.buttonCaption, styles.darkCaption]}>Fire</Text>
+      </Animated.View>
+    </GestureDetector>
   );
 }
 
@@ -105,18 +137,30 @@ export default function OpenCityGame() {
   const [weapon, setWeapon] = useState<Weapon>('fists');
   const [sceneKey, setSceneKey] = useState(0);
   const [cue, setCue] = useState<CueEvent | null>(null);
+  const [waypoint, setWaypoint] = useState<Waypoint | null>(null);
+  const [briefing, setBriefing] = useState<MissionId | null>(null);
+  const [fleetChoice, setFleetChoice] = useState<VehicleId | null>(null);
+  const [notice, setNotice] = useState('');
+  const [pendingAd, setPendingAd] = useState<{day: string; id: string} | null>(null);
   const cueId = useRef(0);
   const progressRef = useRef(loaded.progress);
   const lastHud = useRef<GameHud | null>(null);
   const handledAttempt = useRef(0);
-  const checkpointRef = useRef({attempt: 0, index: 0});
+  const jobSerial = useRef(loaded.progress.activeJob ? 1 : 0);
+  const vehicleSerial = useRef(0);
   const focusedRef = useRef(false);
   const overlayRef = useRef<Overlay>(null);
   const actionId = useRef(0);
+  const mapView = useRef<MapViewport | null>(null);
 
   const paused = useSharedValue(false);
   const interaction = useSharedValue(0);
-  const attempt = useSharedValue(0);
+  const harborInteraction = useSharedValue(0);
+  const jobCommand = useSharedValue<JobCommand>(loaded.progress.activeJob
+    ? {...loaded.progress.activeJob, serial: 1, resume: true}
+    : {serial: 0, id: null, attempt: 0, checkpoint: 0, remaining: 0});
+  const vehicleCommand = useSharedValue<VehicleCommand>({serial: 0, vehicle: 'ferrari', pad: -1});
+  const availableJobs = useSharedValue<MissionId[]>(MISSION_IDS.filter(id => missionUnlocked(id, loaded.progress.completed)));
   const engineLevel = useSharedValue(loaded.progress.engineLevel);
   const streetAction = useSharedValue<StreetAction>({id: 0, kind: 'jump', weapon: 'fists'});
   const equippedWeapon = useSharedValue<Weapon>('fists');
@@ -125,7 +169,11 @@ export default function OpenCityGame() {
   const brake = useUIValue(0);
   const steerLeft = useUIValue(0);
   const steerRight = useUIValue(0);
-  const nitro = useUIValue(0);
+  const climb = useUIValue(0);
+  const nitroRequest = useUIValue(0);
+  const activateNitro = useCallback(() => {nitroRequest.value += 1;}, [nitroRequest]);
+  const descend = useUIValue(0);
+  const trigger = useUIValue({held: false, id: 0});
   const orbit = useUIValue(0);
   const pitch = useUIValue(0);
   const autoRun = useUIValue(false);
@@ -134,6 +182,17 @@ export default function OpenCityGame() {
     cueId.current += 1;
     setCue({type, id: cueId.current});
   }, []);
+  const rememberMapView = useCallback((viewport: MapViewport) => {mapView.current = viewport;}, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 4200);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    availableJobs.value = MISSION_IDS.filter(id => missionUnlocked(id, progress.completed));
+  }, [availableJobs, progress.completed]);
 
   const clearControls = useCallback(() => {
     joystick.value = {x: 0, y: 0};
@@ -141,10 +200,12 @@ export default function OpenCityGame() {
     brake.value = 0;
     steerLeft.value = 0;
     steerRight.value = 0;
-    nitro.value = 0;
+    climb.value = 0;
+    descend.value = 0;
+    trigger.value = {held: false, id: trigger.value.id};
     autoRun.value = false;
     setRunning(false);
-  }, [joystick, gas, brake, steerLeft, steerRight, nitro, autoRun]);
+  }, [joystick, gas, brake, steerLeft, steerRight, climb, descend, trigger, autoRun]);
 
   const showOverlay = useCallback((next: Overlay) => {
     overlayRef.current = next;
@@ -165,10 +226,16 @@ export default function OpenCityGame() {
       switch (overlayRef.current) {
         case 'pause':
         case 'map':
+        case 'briefing':
+        case 'arcade':
           showOverlay(null);
           break;
+        case 'wallet':
+        case 'fleet':
+          showOverlay('pause');
+          break;
         case 'result':
-          showOverlay(null);
+          break;
           break;
         default:
           showOverlay('pause');
@@ -226,11 +293,29 @@ export default function OpenCityGame() {
     }
   }, [loaded.readable, engineLevel]);
 
+  const grantAd = useCallback((day: string, id: string) => {
+    const current = progressRef.current;
+    const next = creditRewardedAd(current, day, id);
+    if (next !== current) {
+      if (commit(next)) {
+        setPendingAd(null);
+        setNotice('+' + AD_COINS + ' coins added');
+      } else setPendingAd({day, id});
+    }
+  }, [commit]);
+  const recordArcade = useCallback((score: number) => {
+    const current = progressRef.current;
+    if (score > current.arcadeBest) commit({...current, arcadeBest: score});
+  }, [commit]);
+  const adsUsed = progress.adDay === rewardDay() ? progress.adCount : 0;
+  const ad = useCoinReward(overlay === 'wallet' && adsUsed < AD_DAILY_LIMIT && !pendingAd, grantAd);
+
   const onHud = useCallback((next: GameHud) => {
-    if (!focusedRef.current || next.attempt < attempt.value) {
+    if (!focusedRef.current) {
       return;
     }
     const previous = lastHud.current;
+    lastHud.current = next;
     if (!previous || previous.walking !== next.walking || previous.canInteract !== next.canInteract
       || previous.exitRequested !== next.exitRequested || previous.exitBlocked !== next.exitBlocked
       || previous.attempt !== next.attempt || previous.mission !== next.mission
@@ -238,32 +323,77 @@ export default function OpenCityGame() {
       || previous.x !== next.x || previous.z !== next.z || previous.carX !== next.carX || previous.carZ !== next.carZ
       || previous.yaw !== next.yaw || previous.speed !== next.speed || previous.pace !== next.pace
       || previous.steps !== next.steps || previous.nitro !== next.nitro || previous.boosting !== next.boosting
+      || previous.nitroSeconds !== next.nitroSeconds
       || previous.swimming !== next.swimming || previous.hit !== next.hit || previous.knockdown !== next.knockdown
-      || previous.streetSoundId !== next.streetSoundId) {
-      lastHud.current = next;
+      || previous.streetSoundId !== next.streetSoundId || previous.harborStage !== next.harborStage
+      || previous.harborAction !== next.harborAction || previous.insideMall !== next.insideMall || previous.upperFloor !== next.upperFloor
+      || previous.nearbyMission !== next.nearbyMission || previous.objectiveAction !== next.objectiveAction
+      || previous.missionId !== next.missionId || previous.vehicle !== next.vehicle || previous.vehicleLabel !== next.vehicleLabel
+      || previous.personalParking?.x !== next.personalParking?.x || previous.personalParking?.z !== next.personalParking?.z
+      || previous.health !== next.health || previous.hurt !== next.hurt || previous.activity !== next.activity
+      || previous.altitude !== next.altitude) {
       setHud(next);
     }
-    const previousCheckpoint = checkpointRef.current;
     if (previous && previous.walking !== next.walking && previous.attempt === next.attempt) {
       emitCue('door');
+      if (!next.walking && next.vehicleLabel === 'Flight Trainer') setNotice('Hold Rise to lift off. Use Go to fly forward.');
     }
     if (previous && next.streetSoundId !== previous.streetSoundId) emitCue(next.streetSound);
-    if (next.swimming && !previous?.swimming) clearControls();
-    if (next.mission === 'running' && next.checkpoint > (previousCheckpoint.attempt === next.attempt ? previousCheckpoint.index : 0)) {
-      emitCue('checkpoint');
+    if (previous && next.recovered !== previous.recovered) {
+      clearControls();
+      setNotice('Recovered at Marina Dispatch');
     }
-    checkpointRef.current = {attempt: next.attempt, index: next.checkpoint};
-
-    if ((next.mission === 'delivered' || next.mission === 'expired') && next.attempt > handledAttempt.current) {
+    if (next.insideMall && !previous?.insideMall) {
+      setWaypoint(current => current?.id === 'galleria' || current?.id === 'parking' ? null : current);
+    }
+    if (next.dispatchSerial && next.dispatchSerial === vehicleSerial.current && next.dispatchSerial !== previous?.dispatchSerial) {
+      if (next.dispatchSucceeded) {
+        const pickup = {vehicle: next.vehicle, x: next.carX, z: next.carZ, yaw: next.carYaw};
+        commit({...progressRef.current, pickup});
+        const atWater = VEHICLES[next.vehicle].mode === 'boat';
+        setWaypoint({...pickup, x: atWater ? (pickup.x < 100 ? 83 : 114) : pickup.x,
+          id: 'delivery-vehicle', name: VEHICLES[next.vehicle].name + (atWater ? ' boarding' : ''), icon: 'car-outline'});
+        setNotice(VEHICLES[next.vehicle].name + ' is ready for pickup');
+      } else setNotice('No clear pickup point. Move to an open area or try another pad.');
+    }
+    if (!next.walking && previous?.walking) setWaypoint(current => current?.id === 'delivery-vehicle' ? null : current);
+    if (next.swimming && !previous?.swimming) clearControls();
+    const latest = progressRef.current;
+    let updated = latest;
+    const activeJob = latest.activeJob;
+    const checkpointChanged = next.checkpoint !== previous?.checkpoint;
+    if (activeJob && next.jobSerial === jobSerial.current && next.jobSerial !== previous?.jobSerial &&
+      next.attempt !== activeJob.attempt) {
+      const harborStage = activeJob.id === 'handoff' && latest.completed.includes('handoff') ? 'complete' : latest.harborStage;
+      commit({...latest, activeJob: null, harborStage});
+      setNotice('Move into the mission ring and try again.');
+      return;
+    }
+    if (next.walking && previous?.walking === false && next.personalVehicle && previous.personalVehicle &&
+      next.mission === 'ready' && latest.owned.includes(next.vehicle)) {
+      updated = {...updated, pickup: {vehicle: next.vehicle, x: next.carX, z: next.carZ, yaw: next.carYaw}};
+    }
+    if (next.harborStage !== previous?.harborStage && (next.harborStage !== 'complete' || next.missionId !== 'handoff')) {
+      const advanced = recordHarborProgress(updated, next.harborStage);
+      if (previous && advanced !== updated) emitCue(next.harborStage === 'complete' ? 'result' : 'checkpoint');
+      updated = advanced;
+    }
+    if (activeJob && next.attempt === activeJob.attempt && next.mission === 'running' && checkpointChanged) {
+      updated = {...updated, activeJob: {...activeJob, checkpoint: next.checkpoint, remaining: next.remaining}};
+      if (next.checkpoint > activeJob.checkpoint) emitCue('checkpoint');
+    }
+    if (next.missionId && (next.mission === 'delivered' || next.mission === 'expired') && next.attempt > handledAttempt.current) {
       handledAttempt.current = next.attempt;
-      const time = Math.max(0.1, Math.round((DELIVERY_SECONDS - next.remaining) * 10) / 10);
+      const id = next.missionId;
+      const time = Math.max(0.1, Math.round((CAMPAIGN[id].seconds - next.remaining) * 10) / 10);
       const completed = next.mission === 'delivered';
-      const paid = completed && commit(recordDelivery(progressRef.current, next.attempt, time));
-      setResult({attempt: next.attempt, time, completed, paid});
+      updated = completed ? finishJob(updated, id, next.attempt, time) : {...updated, activeJob: null};
+      const paid = commit(updated) && completed;
+      setResult({id, attempt: next.attempt, checkpoint: next.checkpoint, time, completed, paid, coins: updated.cash - latest.cash});
       if (completed) emitCue('result');
       showOverlay('result');
-    }
-  }, [attempt, commit, showOverlay, emitCue, clearControls]);
+    } else if (updated !== latest) commit(updated);
+  }, [commit, showOverlay, emitCue, clearControls]);
 
   function recenterCamera() {
     orbit.value = 0;
@@ -282,31 +412,37 @@ export default function OpenCityGame() {
   }
 
   function equipWeapon(next: Weapon) {
+    trigger.value = {held: false, id: trigger.value.id};
     equippedWeapon.value = next;
     setWeapon(next);
   }
 
-  function startRun() {
-    clearControls();
+  function beginJob(id: MissionId, checkpoint?: number) {
+    const latest = progressRef.current;
+    if (!missionUnlocked(id, latest.completed) || (checkpoint === undefined && lastHud.current?.nearbyMission !== id)) return;
+    const attempt = Math.max(Date.now(), handledAttempt.current + 1, latest.lastSuccessfulAttempt + 1);
+    const activeJob = {id, attempt, checkpoint: checkpoint ?? 0, remaining: CAMPAIGN[id].seconds};
+    const harborStage = id === 'handoff' ? 'pickup' : latest.harborStage;
+    if (!commit({...latest, activeJob, harborStage})) return;
     recenterCamera();
-    const nextAttempt = Math.max(Date.now(), attempt.value + 1, progressRef.current.lastSuccessfulAttempt + 1);
-    attempt.value = nextAttempt;
-    setHud(current => current && ({
-      ...current,
-      attempt: nextAttempt,
-      mission: 'running',
-      checkpoint: 0,
-      remaining: DELIVERY_SECONDS,
-      walking: false,
-      pace: 0,
-      nitro: 1,
-      boosting: false,
-      swimming: false,
-      hit: false,
-      knockdown: false,
-    }));
+    jobCommand.value = {...activeJob, serial: ++jobSerial.current, resume: checkpoint !== undefined};
+    setWaypoint(null);
     setResult(null);
     showOverlay(null);
+  }
+
+  function leaveJob(nextOverlay: Overlay = null) {
+    const latest = progressRef.current;
+    const harborStage = latest.activeJob?.id === 'handoff'
+      ? latest.completed.includes('handoff') ? 'complete' : 'pickup'
+      : latest.harborStage;
+    if (latest.activeJob) {
+      if (!commit({...latest, activeJob: null, harborStage})) return;
+    }
+    jobCommand.value = {id: null, serial: ++jobSerial.current, attempt: 0, checkpoint: 0, remaining: 0, harborStage};
+    setResult(null);
+    setWaypoint(null);
+    showOverlay(nextOverlay);
   }
 
   function enterOrExit() {
@@ -316,24 +452,77 @@ export default function OpenCityGame() {
   }
 
   function retrySave() {
-    if (result && commit(recordDelivery(progressRef.current, result.attempt, result.time))) {
+    if (result?.completed && commit(finishJob(progressRef.current, result.id, result.attempt, result.time))) {
       setResult({...result, paid: true});
     }
   }
 
+  function callVehicle(id: VehicleId, pad = -1) {
+    const current = lastHud.current;
+    if (!progressRef.current.owned.includes(id) || current?.walking !== true || current.swimming ||
+      current.mission === 'running' || progressRef.current.activeJob) return;
+    vehicleCommand.value = {serial: ++vehicleSerial.current, vehicle: id, pad};
+    setFleetChoice(null);
+    showOverlay(null);
+  }
+
+  function buyVehicle(id: VehicleId) {
+    const latest = progressRef.current;
+    const next = purchaseVehicle(latest, id);
+    if (next !== latest && commit(next)) setNotice(VEHICLES[id].name + ' added to your fleet');
+  }
+
   useGameAudio({
     driving: hud?.walking === false,
-    speed: hud?.speed ?? 0,
-    pace: hud?.swimming ? 0 : hud?.pace ?? 0,
+    vehicleMode: VEHICLES[hud?.vehicle ?? 'ferrari'].mode,
+    boosting: hud?.boosting === true,
+    speed: Math.round((hud?.speed ?? 0) * 2) / 2,
+    pace: hud?.swimming ? 0 : Math.round((hud?.pace ?? 0) * 8) / 8,
     steps: hud?.steps ?? 0,
     paused: !introDone || overlay !== null || !active || !focused,
     muted: progress.muted,
+    indoors: hud?.insideMall === true,
   }, cue);
 
   const steering = hud?.walking === false;
   const isDelivering = hud?.mission === 'running';
+  const currentMission = hud?.missionId ? CAMPAIGN[hud.missionId] : null;
+  const currentVehicle = VEHICLES[hud?.vehicle ?? 'ferrari'];
+  const briefingMission = briefing && CAMPAIGN[briefing];
+  const canCall = hud?.walking === true && !hud.swimming && !isDelivering && !progress.activeJob;
   const showHud = hud && introDone && !overlay;
   const kmh = Math.round(Math.abs(hud?.speed ?? 0) * 3.6);
+  const harborStage = hud?.harborStage ?? loaded.progress.harborStage;
+  const walking = hud?.walking !== false;
+  const inside = hud?.insideMall === true;
+  const objective = currentMission?.objectives[hud?.checkpoint ?? 0];
+  const missionPins = useMemo(() => MISSION_IDS.map(id => {
+    const job = CAMPAIGN[id];
+    return {...job.start, id, name: job.name, icon: job.icon, reward: job.reward,
+      locked: !missionUnlocked(id, progress.completed), completed: progress.completed.includes(id),
+      record: progress.records[id], medal: progress.medals.includes(id)};
+  }), [progress.completed, progress.records, progress.medals]);
+  const destination = useMemo(() => {
+    if (waypoint) return waypoint;
+    if (isDelivering && objective) return {...objective, id: 'checkpoint', name: objective.label, icon: 'flag-outline'};
+    return harborWaypoint(harborStage, walking, inside);
+  }, [objective, harborStage, inside, isDelivering, walking, waypoint]);
+  const routePrecision = inside ? 2 : 9;
+  const routeX = Math.round((hud?.x ?? city.spawn.x) / routePrecision);
+  const routeZ = Math.round((hud?.z ?? city.spawn.z) / routePrecision);
+  const directRoute = (isDelivering && (objective?.mode === 'air' || objective?.mode === 'boat')) ||
+    (steering && currentVehicle.mode !== 'road');
+  const route = useMemo(() => {
+    if (!destination) return [];
+    const origin = lastHud.current ?? {x: routeX * routePrecision, z: routeZ * routePrecision};
+    if (directRoute) return [{x: origin.x, z: origin.z}, destination];
+    return findStreetRoute(origin, destination, walking, inside);
+  }, [destination, inside, directRoute, routeX, routeZ, routePrecision, walking]);
+  const harborObjective = harborStage === 'pickup' ? 'Collect the parcel at Marina Dispatch' :
+    harborStage === 'drive' ? (steering ? 'Park at Harbor Galleria' : 'Take the car to Harbor Galleria') :
+      harborStage === 'handoff' ? (steering ? 'Exit at Galleria parking' : inside ? 'Deliver to the information desk' : 'Enter Harbor Galleria') : '';
+  const activeObjective = isDelivering ? objective?.label ?? harborObjective :
+    harborStage === 'drive' || harborStage === 'handoff' ? harborObjective : '';
 
   return (
     <GestureHandlerRootView style={styles.root}>
@@ -348,46 +537,71 @@ export default function OpenCityGame() {
         brake={brake}
         steerLeft={steerLeft}
         steerRight={steerRight}
-        nitro={nitro}
+        climb={climb}
+        nitroRequest={nitroRequest}
+        descend={descend}
+        trigger={trigger}
         paused={paused}
         interaction={interaction}
-        attempt={attempt}
+        jobCommand={jobCommand}
+        vehicleCommand={vehicleCommand}
+        availableJobs={availableJobs}
+        initialPickup={loaded.progress.pickup}
         engineLevel={engineLevel}
         streetAction={streetAction}
         equippedWeapon={equippedWeapon}
+        harborInteraction={harborInteraction}
+        resumeHarborStage={loaded.progress.harborStage}
+        performanceMode={progress.graphics === 'performance'}
         onHud={onHud}
         onAssetsLoaded={setAssetsLoaded}
       />
 
       {showHud && (
         <>
+          {hud.hurt && <View pointerEvents="none" style={styles.damageEdge} />}
           <GameControls joystick={joystick} orbit={orbit} pitch={pitch} throttle={gas}
-            brake={brake} steerLeft={steerLeft} steerRight={steerRight} nitro={nitro} walking={hud.walking} />
+            brake={brake} steerLeft={steerLeft} steerRight={steerRight} climb={climb} activateNitro={activateNitro}
+            nitroSeconds={hud.nitroSeconds} nitroReady={hud.nitro === 1 && hud.nitroSeconds === 0 && !hud.exitRequested}
+            descend={descend} vehicleMode={currentVehicle.mode} walking={hud.walking} />
           <View style={styles.hud} pointerEvents="box-none">
             <View style={styles.instrumentColumn} pointerEvents="box-none">
-              {isDelivering && (
+              {hud.walking && <View style={styles.vitals} accessibilityLabel={'Health ' + hud.health}>
+                <Ionicons name="heart" size={15} color={hud.health <= 28 ? '#ffc0ad' : MINT} />
+                <View style={styles.healthTrack}>
+                  <View style={[styles.healthFill, {width: `${hud.health}%`}, hud.health <= 28 && styles.healthLow]} />
+                </View>
+                <Text style={styles.healthNumber}>{hud.health}</Text>
+              </View>}
+              {activeObjective !== '' && (
                 <View style={styles.instrument}>
                   <Ionicons name="flag" color={MINT} size={15} />
-                  <Text style={styles.instrumentText}>{hud.checkpoint + 1}/{city.checkpoints.length} ? {Math.ceil(hud.remaining)}s</Text>
+                  <Text style={styles.instrumentText}>{activeObjective}
+                    {isDelivering && !!currentMission?.seconds ? '  /  ' + Math.ceil(hud.remaining) + 's' : ''}</Text>
                 </View>
               )}
+              {!!notice && <Text style={styles.instrumentText}>{notice}</Text>}
               {steering && (
-                <Pressable style={styles.speedometer} accessibilityRole="button" accessibilityLabel={`${kmh} kilometers per hour. Sound horn`}
-                  onPress={() => emitCue('horn')}>
+                <Pressable style={styles.speedometer} accessibilityRole={currentVehicle.mode === 'road' ? 'button' : undefined}
+                  accessibilityLabel={currentVehicle.mode === 'road' ? `${kmh} kilometers per hour. Sound horn` : `${kmh} kilometers per hour`}
+                  onPress={currentVehicle.mode === 'road' ? () => emitCue('horn') : undefined}>
                   <Text style={styles.speed}>{kmh}<Text style={styles.speedUnits}> km/h</Text></Text>
-                  <View style={styles.nitroTrack}><View style={[styles.nitroFill, {width: `${hud.nitro * 100}%`}]} /></View>
+                  {currentVehicle.mode === 'road' && <View style={styles.nitroTrack}><View
+                    style={[styles.nitroFill, {width: `${hud.nitro * 100}%`}]} /></View>}
+                  {currentVehicle.mode === 'air' && <Text style={styles.instrumentText}>{Math.round(hud.altitude)} m altitude</Text>}
                 </Pressable>
               )}
               {(hud.exitRequested || hud.exitBlocked) && (
-                <Text style={styles.instrumentText}>{hud.exitRequested ? 'Stopping?' : 'Move away from the wall to exit'}</Text>
+                <Text style={styles.instrumentText}>{hud.exitRequested ? 'Stopping…' :
+                  currentVehicle.mode === 'air' ? 'Land on a marked H pad to exit' : 'Move to a clear spot to exit'}</Text>
               )}
             </View>
             <View style={styles.mapColumn} pointerEvents="box-none">
               <HudButton icon="pause" label="Pause Open City" onPress={() => showOverlay('pause')} />
-              <Minimap hud={hud} open={() => showOverlay('map')} />
+              <Minimap hud={hud} destination={destination} path={route} missions={missionPins} open={() => showOverlay('map')} />
             </View>
           </View>
-          {hud.walking && !hud.swimming && (weapon !== 'fists' || hud.hit) && (
+          {hud.walking && !hud.swimming && !inside && (weapon !== 'fists' || hud.hit) && (
             <View pointerEvents="none" style={styles.reticle}>
               <Ionicons name={hud.hit ? 'close' : 'add'} size={20} color={hud.knockdown ? MINT : hud.hit ? PINK : WHITE} />
             </View>
@@ -395,8 +609,35 @@ export default function OpenCityGame() {
           {hud.canInteract && (
             <View style={styles.vehicleAction} pointerEvents="box-none">
               <HudButton icon={steering ? hud.exitRequested ? 'close' : 'exit-outline' : 'enter-outline'}
-                label={steering ? hud.exitRequested ? 'Cancel exit' : 'Exit Ferrari' : 'Enter Ferrari'}
-                onPress={enterOrExit} marked={!steering} />
+                label={steering ? hud.exitRequested ? 'Cancel exit' : 'Exit ' + hud.vehicleLabel : 'Enter ' + hud.vehicleLabel}
+                onPress={enterOrExit} marked={!steering}
+                caption={!steering && hud.vehicleLabel === 'Flight Trainer' ? 'Board' : undefined} />
+            </View>
+          )}
+          {(hud.harborAction !== 'none' || hud.objectiveAction) && (
+            <View style={styles.harborAction} pointerEvents="box-none">
+              <HudButton icon={hud.harborAction === 'pickup' ? 'cube-outline' : 'checkmark-circle-outline'}
+                label={objective?.label ?? (hud.harborAction === 'pickup' ? 'Collect harbor parcel' : 'Complete harbor handoff')}
+                caption={hud.objectiveAction ? 'Interact' : hud.harborAction === 'pickup' ? 'Collect parcel' : 'Hand over parcel'}
+                onPress={() => {
+                  setWaypoint(null);
+                  harborInteraction.value += 1;
+                }} marked />
+            </View>
+          )}
+          {hud.nearbyMission && !isDelivering && hud.harborAction === 'none' && (
+            <View style={styles.harborAction} pointerEvents="box-none">
+              <HudButton icon={CAMPAIGN[hud.nearbyMission].icon} label={'Open briefing for ' + CAMPAIGN[hud.nearbyMission].name}
+                caption="Mission" onPress={() => {setBriefing(hud.nearbyMission); showOverlay('briefing');}} marked />
+            </View>
+          )}
+          {!!hud.activity && hud.harborAction === 'none' && !hud.objectiveAction && (
+            <View style={styles.harborAction} pointerEvents="box-none">
+              {hud.activity === 'arcade'
+                ? <HudButton icon="game-controller-outline" label="Play Wave Arcade" caption="Play arcade"
+                  onPress={() => showOverlay('arcade')} marked />
+                : <HudButton icon="cafe-outline" label="Rest at Galleria Cafe" caption="Rest"
+                  onPress={() => {sendStreetAction('rest'); setNotice('Rested at Galleria Cafe');}} marked />}
             </View>
           )}
           {hud.walking && !hud.swimming && (
@@ -406,7 +647,7 @@ export default function OpenCityGame() {
                   label={running ? 'Stop continuous run' : 'Start continuous run'} onPress={toggleRun} marked={running} />
               </View>
               <View style={styles.streetControls} pointerEvents="box-none">
-                <View style={styles.loadout} accessibilityLabel="Weapons">
+                {!inside && <View style={styles.loadout} accessibilityLabel="Weapons">
                   {WEAPONS.map(slot => (
                     <Pressable key={slot} accessibilityRole="button" accessibilityState={{selected: slot === weapon}}
                       accessibilityLabel={`Equip ${weaponInfo[slot].label}`} onPress={() => equipWeapon(slot)}
@@ -415,11 +656,11 @@ export default function OpenCityGame() {
                       <Text style={[styles.slotText, slot === weapon && styles.slotTextSelected]}>{weaponInfo[slot].label}</Text>
                     </Pressable>
                   ))}
-                </View>
+                </View>}
                 <View style={styles.streetRow} pointerEvents="box-none">
-                  <HudButton icon="arrow-up-circle-outline" label="Jump" onPress={() => sendStreetAction('jump')} />
-                  <HudButton icon={WEAPON_ICON[weapon]} label={weapon === 'fists' ? 'Punch' : 'Fire ' + weaponInfo[weapon].label}
-                    caption={weapon === 'fists' ? 'Punch' : 'Fire'} onPress={() => sendStreetAction('attack')} marked />
+                  <HudButton icon="arrow-up-outline" label="Jump forward" caption="Jump" onPress={() => sendStreetAction('jump')} />
+                  {!inside && (weapon === 'gun' ? <RifleTrigger trigger={trigger} tap={() => sendStreetAction('attack')} /> :
+                    <HudButton icon={WEAPON_ICON.fists} label="Punch" caption="Punch" onPress={() => sendStreetAction('attack')} marked primary />)}
                 </View>
               </View>
             </>
@@ -436,43 +677,139 @@ export default function OpenCityGame() {
           }} />
       )}
 
-      {overlay === 'map' && hud && <FullCityMap hud={hud} close={() => showOverlay(null)} />}
-      {overlay && overlay !== 'map' && (
+      {overlay === 'map' && hud && <FullCityMap hud={hud} destination={destination} path={route}
+        missions={missionPins} close={() => showOverlay(null)} select={setWaypoint}
+        clear={waypoint ? () => setWaypoint(null) : undefined}
+        savedView={mapView.current} remember={rememberMapView} />}
+      {overlay === 'arcade' && <View style={styles.shade}>
+        <ArcadeCabinet best={progress.arcadeBest} record={recordArcade} close={() => showOverlay(null)} />
+      </View>}
+      {overlay && overlay !== 'map' && overlay !== 'arcade' && (
         <View style={styles.shade} accessibilityViewIsModal>
           <LinearGradient colors={['#30203c', '#17111f']} style={styles.panel}>
             <View style={styles.panelHeader}>
               <View style={styles.panelAccent} />
               <Text accessibilityRole="header" style={styles.panelTitle}>
-                {overlay === 'pause' ? 'Paused' : result?.completed ? 'Delivery complete' : 'Time?s up'}
+                {overlay === 'pause' ? 'Paused' : overlay === 'wallet' ? 'Wallet' : overlay === 'fleet' ? 'Fleet' :
+                  overlay === 'briefing' ? briefingMission?.name : result?.completed ? 'Mission complete' : 'Time expired'}
               </Text>
+              {(overlay === 'fleet' || overlay === 'wallet') && <Text style={styles.balance}>{progress.cash} coins</Text>}
             </View>
-            {overlay === 'pause' ? (
+            {overlay === 'pause' && (
               <>
                 <Action icon="play" title="Resume" onPress={() => showOverlay(null)} />
                 <View style={styles.panelActions}>
-                  {!isDelivering && <Action icon="flag-outline" title="Delivery" onPress={startRun} secondary />}
-                  <Action icon={progress.muted ? 'volume-mute' : 'volume-high'}
-                    title={progress.muted ? 'Sound off' : 'Sound on'}
-                    onPress={() => {
-                      const next = {...progressRef.current, muted: !progress.muted};
-                      if (!commit(next)) setProgress(next);
-                    }} secondary />
+                  <Action icon="flag-outline" title="Mission map" onPress={() => showOverlay('map')} secondary />
+                  <Action icon="wallet-outline" title={progress.cash + ' coins'} onPress={() => showOverlay('wallet')} secondary />
+                  <Action icon="car-sport-outline" title="Fleet" onPress={() => {setFleetChoice(null); showOverlay('fleet');}} secondary />
+                  <Action icon={progress.muted ? 'volume-mute' : 'volume-high'} title={progress.muted ? 'Sound off' : 'Sound on'}
+                    onPress={() => commit({...progressRef.current, muted: !progress.muted})} secondary />
+                  <Action icon="speedometer-outline" title={progress.graphics === 'performance' ? 'Performance' : 'Balanced'}
+                    onPress={() => commit({...progressRef.current,
+                      graphics: progress.graphics === 'performance' ? 'balanced' : 'performance'})} secondary />
+                  {isDelivering && <Action icon="close-circle-outline" title="Abandon mission" onPress={() => leaveJob('pause')} secondary />}
                   <Action icon="exit-outline" title="Back to Games" onPress={() => navigation.goBack()} secondary />
                 </View>
               </>
-            ) : result && (
+            )}
+            {overlay === 'briefing' && briefing && briefingMission && (
               <>
-                <Text style={styles.panelDetail}>{result.completed
-                  ? `${result.time.toFixed(1)}s${result.paid ? ` ? +$${DELIVERY_REWARD}` : ''}`
-                  : 'Follow the marked checkpoints to finish the route.'}</Text>
-                <Action icon="flag" title="New delivery" onPress={startRun} />
+                <Text style={styles.panelDetail}>{briefingMission.district}  /  {progress.completed.includes(briefing)
+                  ? briefing === 'checkpoint' ? 35 : Math.round(briefingMission.reward / 4) : briefingMission.reward} coins
+                  {briefingMission.seconds ? '  /  ' + briefingMission.seconds + 's' : ''}</Text>
+                <Text style={styles.panelDetail}>{briefing === 'handoff' ? 'Take the dispatch parcel to the information desk at Harbor Galleria.' :
+                  briefingMission.objectives.map(step => step.label).join(' • ')}</Text>
+                {progress.medals.includes(briefing) && <Text style={styles.panelDetail}>Time medal earned</Text>}
+                {briefingMission.loaner && <Text style={styles.panelDetail}>Mission vehicle supplied: {VEHICLES[briefingMission.loaner].name}</Text>}
+                {briefingMission.loaner === 'helicopter' && <Text style={styles.panelDetail}>
+                  Hold Rise to lift off. Steer with the left buttons, use Go to fly forward, then release Go and hold Down over a helipad.
+                </Text>}
                 <View style={styles.panelActions}>
-                  {result.completed && !result.paid && <Action icon="refresh" title="Retry save" onPress={retrySave} secondary />}
-                  <Action icon="car-outline" title="Free drive" onPress={() => showOverlay(null)} secondary />
+                  <Action icon={briefingMission.icon} title="Start mission" onPress={() => beginJob(briefing)} />
+                  <Action icon="arrow-back" title="Back" onPress={() => showOverlay(null)} secondary />
                 </View>
               </>
             )}
-            {saveError && <Text style={styles.error}>Local progress couldn?t be saved.</Text>}
+            {overlay === 'result' && result && (
+              <>
+                <Text style={styles.panelDetail}>{CAMPAIGN[result.id].name}
+                  {result.completed && result.paid ? '  /  +' + result.coins + ' coins' : ''}
+                  {result.completed && CAMPAIGN[result.id].seconds ? '  /  ' + result.time.toFixed(1) + 's' : ''}</Text>
+                {result.paid && progress.records[result.id] !== undefined && <Text style={styles.panelDetail}>
+                  Best {progress.records[result.id]?.toFixed(1)}s{progress.medals.includes(result.id) ? '  /  Time medal earned' : ''}
+                </Text>}
+                <View style={styles.panelActions}>
+                  {!result.completed && <Action icon="refresh" title="Retry checkpoint" onPress={() => beginJob(result.id, result.checkpoint)} />}
+                  {result.completed && !result.paid
+                    ? <Action icon="save-outline" title="Save reward" onPress={retrySave} />
+                    : <Action icon="car-outline" title="Free roam" onPress={() => leaveJob()} />}
+                  {(result.paid || !result.completed) && <Action icon="map-outline" title="Mission map" onPress={() => leaveJob('map')} secondary />}
+                </View>
+              </>
+            )}
+            {overlay === 'wallet' && (
+              <>
+                <Text style={styles.panelDetail}>Rewarded videos  /  {adsUsed} of {AD_DAILY_LIMIT} used today</Text>
+                {pendingAd && <Action icon="save-outline" title="Save earned coins" onPress={() => grantAd(pendingAd.day, pendingAd.id)} />}
+                {!pendingAd && adsUsed < AD_DAILY_LIMIT && (ad.status === 'ready' || ad.status === 'retry') &&
+                  <Action icon="film-outline" title={ad.status === 'ready' ? 'Watch video for ' + AD_COINS + ' coins' : 'Load rewarded video'}
+                    onPress={ad.watch} />}
+                {adsUsed < AD_DAILY_LIMIT && (ad.status === 'unavailable' || ad.status === 'loading') &&
+                  <Text style={styles.panelDetail}>{ad.status === 'loading' ? 'Loading rewarded video…' : 'Rewarded videos are unavailable.'}</Text>}
+                <ScrollView style={styles.panelScroll}>
+                  {progress.history.map(item => <View key={item.id} style={styles.fleetRow}>
+                    <Text style={styles.panelDetail}>{item.description}</Text>
+                    <Text style={styles.balance}>{item.coins > 0 ? '+' : ''}{item.coins}</Text>
+                  </View>)}
+                </ScrollView>
+                <Action icon="arrow-back" title="Back" onPress={() => showOverlay('pause')} secondary />
+              </>
+            )}
+            {overlay === 'fleet' && (
+              <>
+                {!canCall && <Text style={styles.panelDetail}>Call an owned vehicle while on foot in free roam.</Text>}
+                {fleetChoice === 'helicopter' && canCall ? (
+                  <View style={styles.panelActions}>
+                    <Action icon="locate" title="Closest clear pad" onPress={() => callVehicle('helicopter')} />
+                    {PAD_NAMES.map((name, index) => <Action key={name} icon="airplane-outline" title={name}
+                      onPress={() => callVehicle('helicopter', index)} secondary />)}
+                  </View>
+                ) : (
+                  <ScrollView style={styles.panelScroll}>
+                    {VEHICLE_IDS.map(id => {
+                      const vehicle = VEHICLES[id];
+                      const owned = progress.owned.includes(id);
+                      const locked = vehicle.unlock && !progress.completed.includes(vehicle.unlock);
+                      const depot = vehicle.mode === 'air'
+                        ? {...AIR_PADS[0], id: 'helipad', name: PAD_NAMES[0], icon: 'airplane-outline'}
+                        : vehicle.mode === 'boat' ? BOAT_DEPOT : FLEET_DEPOT;
+                      const atDepot = hud && !hud.insideMall && Math.hypot(hud.x - depot.x, hud.z - depot.z) <= 12;
+                      const canAfford = progress.cash >= vehicle.price;
+                      return (
+                        <View key={id} style={styles.fleetRow}>
+                          <View style={styles.fleetText}>
+                            <Text style={styles.fleetName}>{vehicle.name}</Text>
+                            <Text style={styles.panelDetail}>{owned ? 'Owned' : locked ? 'Complete ' + CAMPAIGN[vehicle.unlock!].name :
+                              vehicle.price + ' coins  /  ' + depot.name}</Text>
+                          </View>
+                          {owned && canCall && <Action icon="navigate-outline" title={id === 'helicopter' ? 'Choose pad' : 'Call'}
+                            onPress={() => id === 'helicopter' ? setFleetChoice(id) : callVehicle(id)} secondary />}
+                          {!owned && !locked && (atDepot && canAfford
+                            ? <Action icon="cart-outline" title="Buy" onPress={() => buyVehicle(id)} />
+                            : !atDepot && <Action icon="location-outline" title="Route" onPress={() => {
+                              setWaypoint(depot);
+                              showOverlay(null);
+                            }} secondary />)}
+                        </View>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+                <Action icon="arrow-back" title="Back" onPress={() => fleetChoice ? setFleetChoice(null) : showOverlay('pause')} secondary />
+              </>
+            )}
+            {!!notice && <Text style={styles.panelDetail}>{notice}</Text>}
+            {saveError && <Text style={styles.error}>Local progress could not be saved.</Text>}
           </LinearGradient>
         </View>
       )}
@@ -492,6 +829,13 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   instrumentColumn: {alignItems: 'flex-start', gap: 5},
+  vitals: {flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, paddingHorizontal: 8,
+    borderRadius: 7, backgroundColor: '#10272bde', borderWidth: 1, borderColor: '#79c6b864'},
+  healthTrack: {width: 78, height: 5, borderRadius: 3, overflow: 'hidden', backgroundColor: '#eafff62c'},
+  healthFill: {height: '100%', backgroundColor: '#8ce9c6'},
+  healthLow: {backgroundColor: '#ff876d'},
+  healthNumber: {minWidth: 25, color: '#d9f8ee', fontSize: 10, fontWeight: '900', fontVariant: ['tabular-nums']},
+  damageEdge: {...StyleSheet.absoluteFillObject, borderWidth: 5, borderColor: '#f6756659', borderRadius: 19},
   instrument: {flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5, paddingHorizontal: 8,
     backgroundColor: '#21172cbb', borderLeftWidth: 2, borderLeftColor: MINT},
   instrumentText: {color: WHITE, fontSize: 12, fontWeight: '700'},
@@ -501,18 +845,20 @@ const styles = StyleSheet.create({
   nitroTrack: {width: 74, height: 3, backgroundColor: '#ffffff30', overflow: 'hidden'},
   nitroFill: {height: '100%', backgroundColor: MINT},
   mapColumn: {flexDirection: 'row', alignItems: 'flex-start', gap: 6},
-  iconButton: {minWidth: 46, minHeight: 46, borderRadius: 12, backgroundColor: '#241831da', borderColor: '#dcadd978',
+  iconButton: {minWidth: 46, minHeight: 46, borderRadius: 23, backgroundColor: '#112a32cc', borderColor: '#8cbdc47d',
     borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
-  captionButton: {minWidth: 62, minHeight: 47, gap: 1, paddingHorizontal: 6},
+  captionButton: {minWidth: 58, minHeight: 51, gap: 2, paddingHorizontal: 9},
+  primaryControl: {minWidth: 70, minHeight: 70, borderRadius: 35, borderWidth: 2},
   buttonCaption: {fontSize: 10, fontWeight: '800', color: WHITE, textTransform: 'uppercase'},
   darkCaption: {color: INK},
-  selectedControl: {backgroundColor: PINK, borderColor: '#fff0f9'},
+  selectedControl: {backgroundColor: '#99edcc', borderColor: '#d1fae4'},
   reticle: {position: 'absolute', left: '50%', top: '50%', marginLeft: -10, marginTop: -10, opacity: 0.86},
   vehicleAction: {position: 'absolute', bottom: 18, left: '50%', marginLeft: -23},
-  runControl: {position: 'absolute', left: 24, bottom: 123},
+  harborAction: {position: 'absolute', alignSelf: 'center', bottom: 76},
+  runControl: {position: 'absolute', left: 100, bottom: 111},
   streetControls: {position: 'absolute', right: 22, bottom: 14, alignItems: 'flex-end', gap: 7},
-  streetRow: {flexDirection: 'row', gap: 8},
-  loadout: {flexDirection: 'row', backgroundColor: '#21182de8', borderRadius: 11, borderWidth: 1, borderColor: '#856880',
+  streetRow: {flexDirection: 'row', gap: 9, alignItems: 'center'},
+  loadout: {flexDirection: 'row', backgroundColor: '#102a33d9', borderRadius: 12, borderWidth: 1, borderColor: '#77a9b07c',
     padding: 3, gap: 2},
   slot: {minWidth: 51, minHeight: 42, paddingHorizontal: 5, borderRadius: 7, gap: 1,
     justifyContent: 'center', alignItems: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent'},
@@ -526,11 +872,18 @@ const styles = StyleSheet.create({
   actionText: {color: INK, fontWeight: '900', fontSize: 13, textTransform: 'uppercase', letterSpacing: 0.55},
   secondaryText: {color: WHITE},
   shade: {...StyleSheet.absoluteFillObject, backgroundColor: '#100d1cbd', alignItems: 'center', justifyContent: 'center', padding: 12},
-  panel: {borderColor: '#bb81bd', borderWidth: 1, borderRadius: 16, padding: 19, width: '100%', maxWidth: 550, gap: 10},
+  panel: {borderColor: '#bb81bd', borderWidth: 1, borderRadius: 16, padding: 15, width: '100%', maxWidth: 575,
+    maxHeight: '100%', gap: 9},
   panelHeader: {flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 2},
   panelAccent: {width: 4, height: 25, borderRadius: 1, backgroundColor: MINT, transform: [{skewX: '-12deg'}]},
   panelTitle: {color: WHITE, fontSize: 31, fontWeight: '900', fontStyle: 'italic', letterSpacing: 0.5, textTransform: 'uppercase'},
   panelDetail: {color: '#e6d3e6', fontSize: 14},
   panelActions: {flexDirection: 'row', flexWrap: 'wrap', gap: 7},
+  panelScroll: {flexGrow: 0, flexShrink: 1},
+  fleetRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+    paddingVertical: 8, borderBottomColor: '#ffffff23', borderBottomWidth: 1},
+  fleetText: {flex: 1, gap: 3},
+  fleetName: {color: WHITE, fontSize: 14, fontWeight: '800'},
+  balance: {color: MINT, marginLeft: 'auto', fontSize: 14, fontWeight: '900'},
   error: {color: '#ffc6ae', fontSize: 12},
 });

@@ -1,8 +1,9 @@
 import React, {memo, useMemo} from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {Pressable, StyleSheet, Text, View} from 'react-native';
 import {Gesture, GestureDetector} from 'react-native-gesture-handler';
 import Animated, {useAnimatedStyle, type SharedValue} from 'react-native-reanimated';
 import Ionicons from 'react-native-vector-icons/Ionicons';
+import type {VehicleMode} from './campaign';
 
 const STICK_SIZE = 106;
 const STICK_TRAVEL = 35;
@@ -15,13 +16,23 @@ type ControlsProps = {
   brake: SharedValue<number>;
   steerLeft: SharedValue<number>;
   steerRight: SharedValue<number>;
-  nitro: SharedValue<number>;
+  climb: SharedValue<number>;
+  activateNitro: () => void;
+  nitroSeconds: number;
+  nitroReady: boolean;
+  descend: SharedValue<number>;
   walking: boolean;
+  vehicleMode: VehicleMode;
 };
 
-type DriveControl = 'left' | 'right' | 'brake' | 'gas' | 'nitro';
-const controlIcons = {left: 'chevron-back', right: 'chevron-forward', brake: 'remove', gas: 'chevron-up', nitro: 'flash'};
-const controlLabels = {left: 'Steer left', right: 'Steer right', brake: 'Brake or reverse', gas: 'Accelerate', nitro: 'Nitro boost'};
+type DriveControl = 'left' | 'right' | 'brake' | 'gas' | 'climb' | 'descend';
+const controlIcons = {left: 'chevron-back', right: 'chevron-forward', brake: 'remove', gas: 'chevron-up',
+  climb: 'arrow-up', descend: 'arrow-down'};
+const controlLabels = {left: 'Steer left', right: 'Steer right', brake: 'Brake or reverse', gas: 'Accelerate',
+  climb: 'Climb', descend: 'Descend'};
+const captions: Partial<Record<DriveControl, string>> = {
+  gas: 'Go', brake: 'Brake', climb: 'Rise', descend: 'Down',
+};
 
 function DriveButton({control, value}: {control: DriveControl; value: SharedValue<number>}) {
   const gesture = useMemo(() => Gesture.LongPress()
@@ -34,8 +45,8 @@ function DriveButton({control, value}: {control: DriveControl; value: SharedValu
     opacity: value.value ? 0.72 : 1,
     transform: [{scale: value.value ? 0.94 : 1}],
   }), [value]);
-  const darkText = control === 'gas' || control === 'nitro';
-  const label = control === 'gas' ? 'Gas' : control === 'brake' ? 'Brake' : control === 'nitro' ? 'Nitro' : null;
+  const darkText = control === 'gas' || control === 'climb';
+  const label = captions[control];
 
   return (
     <GestureDetector gesture={gesture}>
@@ -43,7 +54,7 @@ function DriveButton({control, value}: {control: DriveControl; value: SharedValu
         accessible
         accessibilityRole="button"
         accessibilityLabel={controlLabels[control]}
-        style={[styles.pedal, control === 'gas' ? styles.gas : control === 'nitro' ? styles.nitro : styles.brake, pressed]}>
+        style={[styles.pedal, control === 'gas' ? styles.gas : darkText ? styles.nitro : styles.brake, pressed]}>
         <Ionicons name={controlIcons[control]} size={24} color={darkText ? '#152622' : '#f8f6ed'} />
         {label && <Text style={[styles.pedalLabel, !darkText && styles.brakeLabel]}>{label}</Text>}
       </Animated.View>
@@ -51,7 +62,8 @@ function DriveButton({control, value}: {control: DriveControl; value: SharedValu
   );
 }
 
-function GameControls({joystick, orbit, pitch, throttle, brake, steerLeft, steerRight, nitro, walking}: ControlsProps) {
+function GameControls({joystick, orbit, pitch, throttle, brake, steerLeft, steerRight, climb, descend, walking, vehicleMode,
+  activateNitro, nitroSeconds, nitroReady}: ControlsProps) {
   const move = useMemo(() => Gesture.Pan()
     .minDistance(0)
     .maxPointers(1)
@@ -69,7 +81,7 @@ function GameControls({joystick, orbit, pitch, throttle, brake, steerLeft, steer
     .onChange(({changeX, changeY}) => {
       const angle = orbit.value - changeX * 0.008;
       orbit.value = Math.atan2(Math.sin(angle), Math.cos(angle));
-      pitch.value = Math.max(-1.03, Math.min(0.96, pitch.value + changeY * 0.009));
+      pitch.value = Math.max(-1.03, Math.min(0.96, pitch.value - changeY * 0.009));
     }), [orbit, pitch]);
   const viewGestures = useMemo(() => Gesture.Race(look, Gesture.Tap()
     .numberOfTaps(2)
@@ -82,7 +94,7 @@ function GameControls({joystick, orbit, pitch, throttle, brake, steerLeft, steer
   const knob = useAnimatedStyle(() => {
     const {x, y} = joystick.value;
     return {
-      borderColor: x * x + y * y > 0.88 ? '#8ce9e3' : '#e7b8e9',
+      borderColor: x * x + y * y > 0.88 ? '#a1f8da' : '#81b4bd',
       transform: [{translateX: x * STICK_TRAVEL}, {translateY: -y * STICK_TRAVEL}],
     };
   }, [joystick]);
@@ -111,7 +123,18 @@ function GameControls({joystick, orbit, pitch, throttle, brake, steerLeft, steer
               <DriveButton control="right" value={steerRight} />
             </View>
             <View style={styles.pedals}>
-              <DriveButton control="nitro" value={nitro} />
+              {vehicleMode === 'road' && (
+                <Pressable accessibilityRole="button" accessibilityLabel={nitroSeconds > 0 ? 'Nitro active' :
+                  nitroReady ? 'Start eight-second nitro boost' : 'Nitro recharging'}
+                  disabled={!nitroReady} onPress={activateNitro}
+                  style={({pressed}) => [styles.pedal, styles.nitro, nitroSeconds > 0 && styles.nitroOn,
+                    !nitroReady && nitroSeconds === 0 && styles.nitroCharging, pressed && styles.nitroPressed]}>
+                  <Ionicons name="flash" size={24} color="#162725" />
+                  <Text style={styles.pedalLabel}>{nitroSeconds > 0 ? nitroSeconds + 's' : 'Nitro'}</Text>
+                </Pressable>
+              )}
+              {vehicleMode === 'air' && <DriveButton control="descend" value={descend} />}
+              {vehicleMode === 'air' && <DriveButton control="climb" value={climb} />}
               <DriveButton control="brake" value={brake} />
               <DriveButton control="gas" value={throttle} />
             </View>
@@ -138,8 +161,8 @@ const styles = StyleSheet.create({
     width: STICK_SIZE,
     height: STICK_SIZE,
     borderRadius: STICK_SIZE / 2,
-    backgroundColor: '#23182cbc',
-    borderColor: '#d59ed387',
+    backgroundColor: '#142c36aa',
+    borderColor: '#83c9d091',
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -149,15 +172,15 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    borderColor: '#eec0ec42',
+    borderColor: '#9de5eb40',
     borderWidth: 1,
   },
   knob: {
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: '#553a60',
-    borderColor: '#e7b8e9',
+    backgroundColor: '#2b5661',
+    borderColor: '#a4dae1',
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -172,9 +195,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 1,
   },
-  brake: {backgroundColor: '#241831e9', borderWidth: 1, borderColor: '#dcadd978'},
-  gas: {backgroundColor: '#8ce9e3', height: 82},
-  nitro: {backgroundColor: '#ff9ecb'},
+  brake: {backgroundColor: '#18333de9', borderWidth: 1, borderColor: '#84bdc987'},
+  gas: {backgroundColor: '#9ef3d2', height: 82},
+  nitro: {backgroundColor: '#ffd48f'},
+  nitroOn: {backgroundColor: '#a1f5ff', borderColor: '#eaffff', borderWidth: 2},
+  nitroCharging: {opacity: 0.5},
+  nitroPressed: {opacity: 0.75},
   pedalLabel: {color: '#221425', fontSize: 10, fontWeight: '900', letterSpacing: 0.55, textTransform: 'uppercase'},
   brakeLabel: {color: '#f8f6ed'},
 });

@@ -6,6 +6,34 @@
   "streetsZ": [-220, -165, -110, -55, 0, 55, 110, 165, 220],
   "spawn": { "x": -46, "z": 60 },
   "parking": { "x": -42, "z": 56 },
+  "harbor": {
+    "dispatch": { "x": -44.8, "z": 63 },
+    "bay": { "x": 56.3, "z": -37 },
+    "entrance": { "x": 31.5, "z": -48 },
+    "counter": { "x": 31.5, "z": -32.4 },
+    "activities": [
+      { "id": "arcade", "name": "Wave Arcade", "x": 43.8, "z": -43.8, "icon": "game-controller-outline" },
+      { "id": "cafe", "name": "Galleria Cafe", "x": 19.8, "z": -43.8, "icon": "cafe-outline" }
+    ],
+    "mall": { "west": 9, "east": 54, "north": -48, "south": -26 },
+    "ramp": { "west": 9.3, "east": 14.5, "north": -43.5, "south": -29, "rise": 2.65 },
+    "barriers": [
+      { "x": 9, "z": -37, "width": 0.38, "depth": 22, "height": 6.8 },
+      { "x": 54, "z": -37, "width": 0.38, "depth": 22, "height": 6.8 },
+      { "x": 31.5, "z": -26, "width": 45, "depth": 0.38, "height": 6.8 },
+      { "x": 18.8, "z": -48, "width": 19.6, "depth": 0.4, "height": 3.7 },
+      { "x": 44.2, "z": -48, "width": 19.6, "depth": 0.4, "height": 3.7 },
+      { "x": 14.6, "z": -36.25, "width": 0.18, "depth": 14.5, "height": 3.85 },
+      { "x": 34.2, "z": -29, "width": 39.4, "depth": 0.18, "height": 3.85 },
+      { "x": 31.5, "z": -30.9, "width": 4.8, "depth": 0.65, "height": 1.22 },
+      { "x": 22, "z": -38.5, "width": 4.8, "depth": 2.1, "height": 1.2 },
+      { "x": 41.7, "z": -39, "width": 5, "depth": 2.1, "height": 1.2 },
+      { "x": -44.8, "z": 64.4, "width": 3.4, "depth": 1.6, "height": 2.8 },
+      { "x": 46.8, "z": -46.25, "width": 7.0, "depth": 1.3, "height": 1.85 },
+      { "x": 18.7, "z": -46.1, "width": 6.3, "depth": 1.25, "height": 1.1 }
+    ]
+  },
+  "publicHelipad": { "x": 77, "z": 133, "yaw": 0 },
   "districts": [
     { "name": "Old Town", "minX": -57, "maxX": -7, "minZ": -48, "maxZ": -7 },
     { "name": "Marina Row", "minX": -57, "maxX": -7, "minZ": 7, "maxZ": 48 },
@@ -42,8 +70,6 @@
     { "x": -22, "z": 18, "width": 18, "depth": 13, "height": 14, "style": "deco", "color": "#8aa7ab" },
     { "x": -44, "z": 38, "width": 20, "depth": 12, "height": 11, "style": "deco", "color": "#d5bc9e" },
     { "x": -21, "z": 39, "width": 15, "depth": 11, "height": 9, "style": "deco", "color": "#d69a7d" },
-    { "x": 18, "z": -36, "width": 13, "depth": 15, "height": 35, "style": "glass", "color": "#426f87" },
-    { "x": 42, "z": -36, "width": 20, "depth": 14, "height": 52, "style": "glass", "color": "#497a98" },
     { "x": 19, "z": -16, "width": 15, "depth": 12, "height": 24, "style": "glass", "color": "#769498" },
     { "x": 43, "z": -16, "width": 17, "depth": 12, "height": 30, "style": "glass", "color": "#627b94" },
     { "x": -80, "z": -34, "width": 12, "depth": 19, "height": 18, "style": "deco", "color": "#9d806f" },

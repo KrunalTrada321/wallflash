@@ -92,8 +92,8 @@ for (const material of car.getRoot().listMaterials()) {
     material.setEmissiveFactor([0.16, 0.004, 0.002]);
   }
   if (material.getName() === 'Glass_Gray') {
-    material.setBaseColorFactor([0.10, 0.17, 0.20, 0.36])
-      .setAlphaMode('BLEND').setDoubleSided(false).setMetallicFactor(0.14).setRoughnessFactor(0.19);
+    material.setBaseColorFactor([0.025, 0.052, 0.075, 1])
+      .setAlphaMode('OPAQUE').setDoubleSided(true).setMetallicFactor(0.43).setRoughnessFactor(0.20);
   }
   if (material.getName() === 'Leather_red') {
     material.setBaseColorFactor([0.34, 0.13, 0.071, 1]).setRoughnessFactor(0.54);

@@ -5,3 +5,5 @@
 - WallFlash created the waterfront geometry, textures, card illustration, audio effects, and dispatch script. The bundled dispatch recordings were rendered with the Kokoro v1.0 model through Kokoro ONNX. [Kokoro model](https://huggingface.co/hexgrad/Kokoro-82M) · [Kokoro ONNX](https://github.com/thewh1teagle/kokoro-onnx)
 
 The asset generators and model preparation script are in [scripts](../../../../scripts/). They run before packaging. The Android game reads the resulting assets from its bundle.
+
+- WallFlash created the original hypercar fleet and exhaust effects. Long-tail and wedge references include the [Bugatti Chiron Super Sport](https://newsroom.bugatti.com/press-releases/the-bugatti-chiron-super-sport-first-public-appearance-at-the-milano-monza-motor-show), [Koenigsegg Jesko Absolut](https://www.koenigsegg.com/model/jesko-absolut/), and [Lamborghini Revuelto](https://www.lamborghini.com/en-en/models/revuelto-models).

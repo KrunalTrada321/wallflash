@@ -1,13 +1,23 @@
-import React, {memo} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {memo, useMemo, useRef, useState} from 'react';
+import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Gesture, GestureDetector} from 'react-native-gesture-handler';
+import Animated, {runOnJS, useAnimatedStyle, useSharedValue} from 'react-native-reanimated';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Svg, {Circle, G, Line, Path, Polyline, Rect, Text as MapText} from 'react-native-svg';
 import type {GameHud} from './CityScene';
 import city from './waterfront.json';
+import {LANDMARKS, type Waypoint, type WorldPoint} from './navigation';
+import {AIR_PADS, CAMPAIGN, DEPOT, ISLAND, PUBLIC_HELIPAD, type MissionId} from './campaign';
 
 const {west, east, north, south} = city.bounds;
+const CITY_BOUNDS = {x: west - 7, z: north - 7, width: city.water.limitX - west + 14, height: south - north + 14};
+const MALL_BOUNDS = {x: city.harbor.mall.west - 3, z: city.harbor.mall.north - 3, width: 51, height: 28};
+const MALL_WIDTH = city.harbor.mall.east - city.harbor.mall.west;
+const MALL_DEPTH = city.harbor.mall.south - city.harbor.mall.north;
+type MapBounds = typeof CITY_BOUNDS;
+export type MapViewport = {scale: number; x: number; y: number};
+type MissionMarker = Waypoint & {id: MissionId; locked: boolean; completed: boolean; reward: number; record?: number; medal: boolean};
 const roadEnd = 75;
-const route = city.checkpoints.map(({x, z}) => `${x},${z}`);
 const roads = [
   ...city.streetsX.map(x => `M ${x} ${north} V ${south}`),
   ...city.streetsZ.map(z => `M ${west} ${z} H ${roadEnd}`),
@@ -16,6 +26,13 @@ const footprints = (style: string) => city.buildings.filter(building => building
   .map(({x, z, width, depth}) => `M ${x - width / 2} ${z - depth / 2} h ${width} v ${depth} h ${-width} Z`).join(' ');
 const glassBlocks = footprints('glass');
 const masonryBlocks = footprints('deco');
+const VEHICLE_PLACES: Waypoint[] = [
+  PUBLIC_HELIPAD,
+  {...DEPOT, id: 'depot', name: 'West Depot', icon: 'car-sport-outline'},
+  {...AIR_PADS[0], id: 'helipad', name: 'Harbor helipad', icon: 'airplane-outline'},
+  {x: 81, z: 55, id: 'dock', name: 'Ferry docks', icon: 'boat-outline'},
+];
+const INTERIOR_PLACES: Waypoint[] = city.harbor.activities;
 
 const Streets = memo(function Streets({full}: {full: boolean}) {
   return (
@@ -33,6 +50,10 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
         </G>
       ))}
       <Rect x={71} y={north} width={east - 71} height={south - north} fill="#576057" />
+      <Rect x={ISLAND.west} y={ISLAND.north} width={ISLAND.east - ISLAND.west}
+        height={ISLAND.south - ISLAND.north} rx={3} fill="#3a624c" stroke="#92a891" strokeWidth={1} />
+      {AIR_PADS.map(({x, z}) => <Rect key={x} x={x - 2.5} y={z - 2.5} width={5} height={5}
+        fill="#b4e2d9" stroke="#396b67" strokeWidth={0.8} />)}
       {[east, east + 4, east + 10, east + 18, east + 30].map(x => (
         <Line key={x} x1={x} x2={x} y1={north} y2={south} stroke="#4a838c" strokeOpacity={x === east ? 0.9 : 0.35} />
       ))}
@@ -41,6 +62,15 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
       <Path d={roads} fill="none" stroke="#bbaf8b" strokeOpacity={0.55} strokeWidth={0.65} strokeDasharray="2 3" />
       <Path d={glassBlocks} fill="#45646b" stroke="#203637" strokeWidth={0.65} />
       <Path d={masonryBlocks} fill="#52645c" stroke="#203637" strokeWidth={0.65} />
+      <Rect x={city.harbor.mall.west} y={city.harbor.mall.north} width={MALL_WIDTH}
+        height={MALL_DEPTH} rx={1} fill="#547d79" stroke="#a3cebc" strokeWidth={0.6} />
+      {[...LANDMARKS, ...VEHICLE_PLACES].map(place => (
+        <Circle key={place.id} cx={place.x} cy={place.z} r={2.1} fill="#f0cf96" stroke="#17333a" strokeWidth={0.7} />
+      ))}
+      <Rect x={PUBLIC_HELIPAD.x - 4.2} y={PUBLIC_HELIPAD.z - 4.2} width={8.4} height={8.4}
+        rx={1.6} fill="#a7f6e2" stroke="#214852" strokeWidth={0.8} />
+      <MapText x={PUBLIC_HELIPAD.x} y={PUBLIC_HELIPAD.z + 1.7} textAnchor="middle" fontSize={5.1}
+        fontWeight="900" fill="#174348">H</MapText>
       {full && (
         <>
           {city.districts.map(({name, minX, maxX, minZ, maxZ}) => (
@@ -56,26 +86,66 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
   );
 });
 
-function CityPlan({hud, full = false}: {hud: GameHud; full?: boolean}) {
-  const goal = hud.mission === 'running' ? city.checkpoints[hud.checkpoint] : undefined;
+function CityPlan({hud, full = false, indoor = false, destination, path, missions}: {
+  hud: GameHud; full?: boolean; indoor?: boolean; destination: Waypoint | null; path: WorldPoint[];
+  missions: MissionMarker[];
+}) {
+  const bounds = indoor ? MALL_BOUNDS : CITY_BOUNDS;
   const viewBox = full
-    ? `${west - 7} ${north - 7} ${city.water.limitX - west + 14} ${south - north + 14}`
+    ? `${bounds.x} ${bounds.z} ${bounds.width} ${bounds.height}`
     : hud.walking ? `${hud.x - 54} ${hud.z - 40} 108 80` : `${hud.x - 77} ${hud.z - 57} 154 114`;
+  const marker = indoor ? 0.23 : 1;
+  const end = path[path.length - 1] || destination;
+  const upper = hud.upperFloor;
   return (
     <Svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio={full ? 'xMidYMid meet' : 'xMidYMid slice'}>
-      <Rect x={west - 110} y={north - 100} width={east - west + 220} height={south - north + 200} fill="#153943" />
-      <Streets full={full} />
-      {goal && (
+      {indoor ? (
+        <G>
+          <Rect x={bounds.x} y={bounds.z} width={bounds.width} height={bounds.height} fill="#142833" />
+          <Rect x={city.harbor.mall.west} y={city.harbor.mall.north} width={MALL_WIDTH} height={MALL_DEPTH} fill="#32565a" />
+          <Rect x={city.harbor.ramp.west} y={city.harbor.ramp.north}
+            width={city.harbor.ramp.east - city.harbor.ramp.west} height={city.harbor.ramp.south - city.harbor.ramp.north} fill="#9e835d" />
+          <Rect x={city.harbor.mall.west} y={city.harbor.ramp.south} width={MALL_WIDTH}
+            height={city.harbor.mall.south - city.harbor.ramp.south} fill={upper ? '#62a396' : '#203941'} />
+          {city.harbor.barriers.slice(0, 10).map(barrier => (
+            <Rect key={`${barrier.x}/${barrier.z}`} x={barrier.x - barrier.width / 2}
+              y={barrier.z - barrier.depth / 2} width={barrier.width} height={barrier.depth} fill="#92a8a5" />
+          ))}
+          <MapText x={31.5} y={-42} textAnchor="middle" fill="#e3eee6" fontSize={1.65}>Main atrium</MapText>
+          <MapText x={33} y={-27.1} textAnchor="middle" fill="#e3eee6" fontSize={1.25}>Upper gallery</MapText>
+          {INTERIOR_PLACES.map(place => (
+            <G key={place.id}>
+              <Circle cx={place.x} cy={place.z} r={0.76} fill={place.id === 'arcade' ? '#b7ffe2' : '#ffd29b'} />
+              <MapText x={place.x} y={place.z - 1.2} textAnchor="middle" fill="#f2fff7" fontSize={1.32}>{place.name}</MapText>
+            </G>
+          ))}
+        </G>
+      ) : (
         <>
-          <Polyline points={route.slice(hud.checkpoint).join(' ')} fill="none"
-            stroke="#77e8ba" strokeWidth={1.65} strokeDasharray="2.5 2" opacity={0.8} />
-          <Circle cx={goal.x} cy={goal.z} r={3.55} fill="#76e5b5" stroke="#16342e" strokeWidth={1} />
+          <Rect x={west - 110} y={north - 100} width={east - west + 220} height={south - north + 200} fill="#153943" />
+          <Streets full={full} />
         </>
       )}
-      {hud.walking && (
+      {!indoor && missions.map(mission => {
+        if (!full && (mission.locked || mission.completed || Math.abs(hud.x - mission.x) > 85 || Math.abs(hud.z - mission.z) > 66)) return null;
+        return <Circle key={mission.id} cx={mission.x} cy={mission.z} r={full ? 3.4 : 2.8}
+          fill={mission.locked ? '#849295' : mission.completed ? '#7cd1a9' : '#ffd784'} stroke="#122d34" strokeWidth={0.9} />;
+      })}
+      {end && (!indoor || path.length > 0 || destination?.id === 'counter') && (
+        <>
+          {path.length > 1 && <Polyline points={path.map(({x, z}) => `${x},${z}`).join(' ')} fill="none"
+            stroke="#8eebbf" strokeWidth={1.9 * marker} strokeLinejoin="round" opacity={0.9} />}
+          <Circle cx={end.x} cy={end.z} r={3.55 * marker} fill="#8eebbf" stroke="#16342e" strokeWidth={marker} />
+        </>
+      )}
+      {hud.walking && !indoor && (
         <Circle cx={hud.carX} cy={hud.carZ} r={3.15} fill="#f4947d" stroke="#402c29" strokeWidth={0.95} />
       )}
-      <G transform={`translate(${hud.x}, ${hud.z}) rotate(${180 - hud.yaw * 180 / Math.PI})`}>
+      {!indoor && hud.personalParking && (
+        <Circle cx={hud.personalParking.x} cy={hud.personalParking.z} r={3.15}
+          fill="#dbc0ff" stroke="#392352" strokeWidth={0.95} />
+      )}
+      <G transform={`translate(${hud.x}, ${hud.z}) rotate(${180 - hud.yaw * 180 / Math.PI}) scale(${marker})`}>
         <Circle r={5.4} fill="#172c32" opacity={0.9} />
         <Path d="M 0 -4.4 L 3.35 3.35 L 0 2 L -3.35 3.35 Z" fill="#f6fff7" />
       </G>
@@ -83,12 +153,15 @@ function CityPlan({hud, full = false}: {hud: GameHud; full?: boolean}) {
   );
 }
 
-export function Minimap({hud, open}: {hud: GameHud; open: () => void}) {
+type MapData = {hud: GameHud; destination: Waypoint | null; path: WorldPoint[]; missions: MissionMarker[]};
+
+export function Minimap({hud, destination, path, missions, open}: MapData & {open: () => void}) {
   return (
     <Pressable onPress={open} accessibilityRole="button" accessibilityLabel="Open full city map"
       style={({pressed}) => [styles.mini, pressed && styles.pressed]}>
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <CityPlan hud={hud} />
+        <CityPlan hud={hud} full={hud.insideMall} indoor={hud.insideMall} destination={destination} path={path}
+          missions={missions} />
       </View>
       <Text style={styles.north}>N</Text>
       <View style={styles.expand}><Ionicons name="expand-outline" color="#e8f8ee" size={14} /></View>
@@ -96,23 +169,186 @@ export function Minimap({hud, open}: {hud: GameHud; open: () => void}) {
   );
 }
 
-export function FullCityMap({hud, close}: {hud: GameHud; close: () => void}) {
+function boundPan(offset: number, view: number, content: number, scale: number) {
+  'worklet';
+  const maximum = Math.max(0, (content * scale - view) / 2 + Math.min(view, 72));
+  return Math.min(maximum, Math.max(-maximum, offset));
+}
+
+function MapButton({icon, label, action}: {icon: string; label: string; action: () => void}) {
+  return (
+    <Pressable onPress={action} style={styles.close} accessibilityRole="button" accessibilityLabel={label}>
+      <Ionicons name={icon} size={20} color="#eff8ee" />
+    </Pressable>
+  );
+}
+
+export function FullCityMap({hud, destination, path, missions, close, select, clear, savedView, remember}: MapData & {
+  close: () => void; select: (point: Waypoint) => void; clear?: () => void;
+  savedView: MapViewport | null; remember: (viewport: MapViewport) => void;
+}) {
+  const [indoor, setIndoor] = useState(hud.insideMall);
+  const [selected, setSelected] = useState<MissionMarker | null>(null);
+  const [view, setView] = useState({width: 0, height: 0});
+  const positioned = useRef(false);
+  const markerPoints = useMemo(() => indoor ? INTERIOR_PLACES : [...VEHICLE_PLACES, ...missions, ...LANDMARKS], [indoor, missions]);
+  const selectMarker = React.useCallback((point: Waypoint) => {
+    const job = missions.find(mission => mission.id === point.id);
+    setSelected(job ?? null);
+    if (!job) select(point);
+  }, [missions, select]);
+  const bounds = indoor ? MALL_BOUNDS : CITY_BOUNDS;
+  const fit = Math.min(view.width / bounds.width, view.height / bounds.height) || 1;
+  const width = bounds.width * fit;
+  const height = bounds.height * fit;
+  const scale = useSharedValue(savedView && !indoor ? savedView.scale : 1);
+  const x = useSharedValue(savedView && !indoor ? savedView.x : 0);
+  const y = useSharedValue(savedView && !indoor ? savedView.y : 0);
+  const lastPinch = useSharedValue(1);
+  const pinching = useSharedValue(false);
+  const camera = useAnimatedStyle(() => ({transform: [{translateX: x.value}, {translateY: y.value}, {scale: scale.value}]}));
+
+  const gesture = useMemo(() => {
+    const pan = Gesture.Pan().maxPointers(1).minDistance(7).onChange(event => {
+      if (pinching.value || event.numberOfPointers !== 1) return;
+      x.value = boundPan(x.value + event.changeX, view.width, width, scale.value);
+      y.value = boundPan(y.value + event.changeY, view.height, height, scale.value);
+    }).onEnd(() => {
+      if (!indoor) runOnJS(remember)({x: x.value, y: y.value, scale: scale.value});
+    });
+    const pinch = Gesture.Pinch().onStart(() => {
+      pinching.value = true;
+      lastPinch.value = 1;
+    }).onUpdate(event => {
+      const next = Math.max(1, Math.min(4.8, scale.value * event.scale / lastPinch.value));
+      lastPinch.value = event.scale;
+      const ratio = next / scale.value;
+      const fx = event.focalX - view.width / 2;
+      const fy = event.focalY - view.height / 2;
+      x.value = boundPan(fx - (fx - x.value) * ratio, view.width, width, next);
+      y.value = boundPan(fy - (fy - y.value) * ratio, view.height, height, next);
+      scale.value = next;
+    }).onFinalize(() => {
+      pinching.value = false;
+      if (!indoor) runOnJS(remember)({x: x.value, y: y.value, scale: scale.value});
+    });
+    const tap = Gesture.Tap().maxDistance(6).onEnd((event, success) => {
+      if (!success || pinching.value) return;
+      const mapX = bounds.x + bounds.width / 2 + (event.x - view.width / 2 - x.value) / (fit * scale.value);
+      const mapZ = bounds.z + bounds.height / 2 + (event.y - view.height / 2 - y.value) / (fit * scale.value);
+      if (mapX < west || mapX > bounds.x + bounds.width || mapZ < north || mapZ > south) return;
+      let nearest = null as Waypoint | null;
+      let distance = 14 / (fit * scale.value);
+      for (const place of markerPoints) {
+        const gap = Math.hypot(place.x - mapX, place.z - mapZ);
+        if (gap < distance) {
+          nearest = place;
+          distance = gap;
+        }
+      }
+      if (nearest) {
+        runOnJS(selectMarker)(nearest);
+        return;
+      }
+      if (!indoor) runOnJS(selectMarker)({id: 'pin', name: 'Dropped pin', icon: 'location-outline', x: mapX, z: mapZ});
+    });
+    return Gesture.Simultaneous(pinch, Gesture.Race(pan, tap));
+  }, [bounds, fit, height, indoor, lastPinch, markerPoints, pinching, remember, scale, selectMarker, view, width, x, y]);
+
+  function moveCamera(next: MapViewport) {
+    scale.value = next.scale;
+    x.value = boundPan(next.x, view.width, width, next.scale);
+    y.value = boundPan(next.y, view.height, height, next.scale);
+    if (!indoor) remember({x: x.value, y: y.value, scale: next.scale});
+  }
+
+  function zoom(factor: number) {
+    const next = Math.min(4.8, Math.max(1, scale.value * factor));
+    const ratio = next / scale.value;
+    moveCamera({scale: next, x: x.value * ratio, y: y.value * ratio});
+  }
+
   return (
     <View style={styles.full} accessibilityViewIsModal>
       <View style={styles.heading}>
         <Pressable onPress={close} style={styles.close} accessibilityRole="button" accessibilityLabel="Close city map">
           <Ionicons name="arrow-back" size={23} color="#eff8ee" />
         </Pressable>
-        <Text style={styles.title}>City map</Text>
-        <Text style={styles.compass}>▲ N</Text>
+        <Text style={styles.title}>{indoor ? `Harbor Galleria · ${hud.upperFloor ? 'Upper' : 'Ground'}` : 'City map'}</Text>
+        {hud.insideMall && <MapButton icon={indoor ? 'map-outline' : 'business-outline'} label={indoor ? 'Show city map' : 'Show floor plan'}
+          action={() => {scale.value = 1; x.value = 0; y.value = 0; setIndoor(!indoor);}} />}
+        <MapButton icon="locate" label="Center on player" action={() => {
+          const next = Math.max(indoor ? 1 : 1.55, scale.value);
+          moveCamera({scale: next, x: (bounds.x + bounds.width / 2 - hud.x) * fit * next,
+            y: (bounds.z + bounds.height / 2 - hud.z) * fit * next});
+        }} />
+        <MapButton icon="expand-outline" label="Fit map" action={() => moveCamera({scale: 1, x: 0, y: 0})} />
       </View>
-      <View style={styles.plan}>
-        <CityPlan hud={hud} full />
+      <View style={styles.mapBody}>
+        <GestureDetector gesture={gesture}>
+          <View style={styles.plan} collapsable={false} onLayout={event => {
+            const {width: nextWidth, height: nextHeight} = event.nativeEvent.layout;
+            if (!positioned.current && !savedView && !indoor && nextWidth > 0 && nextHeight > 0) {
+              const fitted = Math.min(nextWidth / bounds.width, nextHeight / bounds.height);
+              const initialZoom = 1.55;
+              scale.value = initialZoom;
+              x.value = boundPan((bounds.x + bounds.width / 2 - hud.x) * fitted * initialZoom,
+                nextWidth, bounds.width * fitted, initialZoom);
+              y.value = boundPan((bounds.z + bounds.height / 2 - hud.z) * fitted * initialZoom,
+                nextHeight, bounds.height * fitted, initialZoom);
+              remember({scale: initialZoom, x: x.value, y: y.value});
+            }
+            positioned.current = true;
+            setView(current => current.width === nextWidth && current.height === nextHeight ? current : {width: nextWidth, height: nextHeight});
+          }}>
+            {view.width > 0 && (
+              <Animated.View pointerEvents="none" style={[styles.mapCanvas, {width, height,
+                left: (view.width - width) / 2, top: (view.height - height) / 2}, camera]}>
+                <CityPlan hud={hud} full indoor={indoor} destination={destination} missions={missions} path={path} />
+              </Animated.View>
+            )}
+          </View>
+        </GestureDetector>
+        <View style={styles.zoom}>
+          <MapButton icon="add" label="Zoom in" action={() => zoom(1.35)} />
+          <MapButton icon="remove" label="Zoom out" action={() => zoom(1 / 1.35)} />
+        </View>
       </View>
-      <View style={styles.legend}>
-        <Legend color="#f6fff7" label="You" />
-        {hud.walking && <Legend color="#f4947d" label="Ferrari" />}
-        {hud.mission === 'running' && <Legend color="#76e5b5" label="Delivery route" />}
+      {selected && !indoor && <View style={styles.missionDetail}>
+        <Ionicons name={selected.icon} size={21} color="#ffd784" />
+        <View style={styles.missionText}>
+          <Text style={styles.titleSmall}>{selected.name}</Text>
+          <Text numberOfLines={2} style={styles.legendLabel}>
+            {selected.locked ? 'Complete ' + CAMPAIGN[CAMPAIGN[selected.id].after!].name :
+              (selected.completed ? 'Replay available' : selected.reward + ' coins') + '  /  ' +
+              CAMPAIGN[selected.id].district + (CAMPAIGN[selected.id].seconds ? '  /  ' + CAMPAIGN[selected.id].seconds + 's' : '') +
+              (CAMPAIGN[selected.id].loaner ? '  /  Vehicle provided' : '') +
+              (selected.record ? '  /  Best ' + selected.record.toFixed(1) + 's' : '')}
+          </Text>
+        </View>
+        {!selected.locked && <Pressable accessibilityRole="button" style={styles.destination} onPress={() => {select(selected); close();}}>
+          <Ionicons name="navigate-outline" color="#b5dfd0" size={15} />
+          <Text style={styles.legendLabel}>Set route</Text>
+        </Pressable>}
+        <MapButton icon="close" label="Close mission details" action={() => setSelected(null)} />
+      </View>}
+      <View style={styles.destinations}>
+        {destination && <Legend color="#8eebbf" label={destination.name} />}
+        <ScrollView horizontal style={styles.markerList} contentContainerStyle={styles.markerContent}>
+          {markerPoints.map(place => {
+            const mission = missions.find(item => item.id === place.id);
+            return <Pressable key={place.id} accessibilityRole="button" accessibilityLabel={`Set waypoint to ${place.name}`}
+              style={styles.destination} onPress={() => {
+                selectMarker(place);
+                if (place.id === PUBLIC_HELIPAD.id || indoor) close();
+              }}>
+              <Ionicons name={mission?.locked ? 'lock-closed-outline' : mission?.medal ? 'medal-outline' : mission?.completed ? 'checkmark' : place.icon}
+                color={mission && !mission.locked ? '#ffd784' : '#b5dfd0'} size={15} />
+              <Text style={styles.legendLabel}>{place.name}{mission && !mission.locked && !mission.completed ? ' · ' + mission.reward : ''}</Text>
+            </Pressable>;
+          })}
+        </ScrollView>
+        {clear && <MapButton icon="close" label="Clear waypoint" action={clear} />}
       </View>
     </View>
   );
@@ -138,9 +374,19 @@ const styles = StyleSheet.create({
   heading: {flexDirection: 'row', alignItems: 'center', gap: 11},
   close: {width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#28424a'},
   title: {color: '#eff8ee', fontSize: 24, fontWeight: '800', flex: 1},
-  compass: {color: '#b4d4c6', fontSize: 12, fontWeight: '800'},
+  mapBody: {flex: 1, flexDirection: 'row', gap: 7},
   plan: {flex: 1, backgroundColor: '#153943', borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: '#39585e'},
-  legend: {flexDirection: 'row', gap: 20, justifyContent: 'center', alignItems: 'center'},
+  mapCanvas: {position: 'absolute'},
+  zoom: {justifyContent: 'center', gap: 5},
+  destinations: {flexDirection: 'row', gap: 7, justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap'},
+  markerList: {flex: 1},
+  markerContent: {gap: 6},
+  missionDetail: {flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 9,
+    borderRadius: 8, backgroundColor: '#1d3338'},
+  missionText: {flex: 1, gap: 2},
+  titleSmall: {fontSize: 15, fontWeight: '800', color: '#eff8ee'},
+  destination: {flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 36, paddingHorizontal: 8,
+    borderRadius: 8, backgroundColor: '#28424a'},
   legendItem: {flexDirection: 'row', alignItems: 'center', gap: 5},
   legendDot: {width: 8, height: 8, borderRadius: 4},
   legendLabel: {color: '#dcece2', fontWeight: '600', fontSize: 12},

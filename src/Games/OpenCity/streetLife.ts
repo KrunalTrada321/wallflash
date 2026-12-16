@@ -1,7 +1,6 @@
-import city from './waterfront.json';
 import supercars from './supercars.json';
 import {pedestrianPose, PEDESTRIAN_COUNT} from './pedestrians';
-import {cameraClearance, freeSpace, groundHeight, isInsideGalleria, type TrafficCar} from './simulation';
+import {cameraClearance, freeSpace, groundHeight, isInsideGalleria, pointClearOfVehicles, type TrafficCar, type TrafficPosition} from './simulation';
 import {PUBLIC_HELIPAD, type VehicleId} from './campaign';
 
 export type Weapon = 'fists' | 'gun';
@@ -24,18 +23,22 @@ export function createPeople() {
 type Person = ReturnType<typeof createPeople>[number];
 
 export function updatePerson(person: Person, index: number, dt: number, playerX: number, playerZ: number, onFoot: boolean, worldTime: number,
-  mayCounter = false) {
+  mayCounter = false, traffic: readonly TrafficPosition[] = [], personal: TrafficPosition | null = null) {
   'worklet';
   if (person.child) return false;
   const dx = playerX - person.x;
   const dz = playerZ - person.z;
   const distance = Math.hypot(dx, dz);
-  if (person.down > 0) {
+  if (person.health <= 0) {
     person.down = Math.max(0, person.down - dt);
     person.moving = false;
-    if (person.down === 0) {
-      person.health = 1;
-      person.defend = 0;
+    if (person.down === 0 && distance > 90) {
+      const spawn = pedestrianPose(index, worldTime);
+      if (Math.hypot(spawn.x - playerX, spawn.z - playerZ) > 60) {
+        person.x = spawn.x; person.z = spawn.z; person.yaw = spawn.yaw;
+        person.health = 1;
+        person.defend = 0;
+      }
     }
     return false;
   }
@@ -43,7 +46,7 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
   if (person.recoil > 0) {
     const x = person.x - Math.sin(person.yaw) * dt * 0.85;
     const z = person.z - Math.cos(person.yaw) * dt * 0.85;
-    if (freeSpace(x, z, 0.3)) {
+    if (freeSpace(x, z, 0.3) && pointClearOfVehicles(x, z, person.x, person.z, traffic, personal)) {
       person.x = x;
       person.z = z;
     }
@@ -67,14 +70,21 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
         freeSpace((person.x + playerX) / 2, (person.z + playerZ) / 2, 0.14);
     }
     if (distance <= 1.53) {
-      person.moving = false;
+      // Circle between strikes so opponents do not stand motionless in melee.
+      const side = index % 2 ? 1 : -1;
+      const sidestep = person.recovery > 0 && distance > 0.8 ? dt * 0.8 * side / distance : 0;
+      const sx = person.x + dz * sidestep;
+      const sz = person.z - dx * sidestep;
+      person.moving = sidestep !== 0 && freeSpace(sx, sz, 0.3) && pointClearOfVehicles(sx, sz, person.x, person.z, traffic, personal);
+      if (person.moving) { person.x = sx; person.z = sz; }
+      person.running = false;
       person.yaw = Math.atan2(dx, dz);
       if (person.recovery === 0 && mayCounter) person.windup = COUNTER_LENGTH;
       return false;
     }
     targetX += dx * Math.max(0, distance - 1.22) / distance;
     targetZ += dz * Math.max(0, distance - 1.22) / distance;
-    speed = 2.15;
+    speed = 3.2;
   } else if (person.group !== undefined) {
     const spot = pedestrianPose(index, worldTime);
     const toSpotX = spot.x - person.x;
@@ -112,11 +122,11 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
   const move = Math.min(1, dt * speed / length);
   const nextX = person.x + xDelta * move;
   const nextZ = person.z + zDelta * move;
-  if (freeSpace(nextX, person.z, 0.3)) {
+  if (freeSpace(nextX, person.z, 0.3) && pointClearOfVehicles(nextX, person.z, person.x, person.z, traffic, personal)) {
     person.moving = person.x !== nextX;
     person.x = nextX;
   }
-  if (freeSpace(person.x, nextZ, 0.3)) {
+  if (freeSpace(person.x, nextZ, 0.3) && pointClearOfVehicles(person.x, nextZ, person.x, person.z, traffic, personal)) {
     person.moving = person.moving || person.z !== nextZ;
     person.z = nextZ;
   }
@@ -141,7 +151,7 @@ export function attackPeople(people: Person[], weapon: Weapon, x: number, z: num
     const clear = !isInsideGalleria(xx, zz) && (weapon === 'gun'
       ? yy > groundHeight(xx, zz) + 0.06 && cameraClearance(xx, yy, zz)
       : freeSpace(xx, zz, 0.03));
-    if (!clear) range = distance;
+    if (!clear) { range = distance; break; }
   }
   let hit = false;
   let downed = false;
@@ -150,7 +160,7 @@ export function attackPeople(people: Person[], weapon: Weapon, x: number, z: num
   const candidates: number[] = [];
   for (let index = 0; index < people.length; index += 1) {
     const person = people[index];
-    if (person.child || person.down > 0 || isInsideGalleria(person.x, person.z)) continue;
+    if (person.child || person.health <= 0 || isInsideGalleria(person.x, person.z)) continue;
     const dx = person.x - x;
     const dz = person.z - z;
     const distance = Math.hypot(dx, dz);
@@ -263,7 +273,7 @@ export function createTraffic() {
 type Traffic = ReturnType<typeof createTraffic>;
 
 export function updateTraffic(traffic: Traffic, dt: number, playerX: number, playerZ: number, parkedX: number, parkedZ: number,
-  walking: boolean, crossing?: {x: number; z: number}) {
+  walking: boolean, crossing?: {x: number; z: number}, people: readonly Person[] = []) {
   'worklet';
   for (let index = 0; index < traffic.length; index += 1) {
     const car = traffic[index];
@@ -295,6 +305,12 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
       const dz = crossing.z - car.z;
       const ahead = dx * fx + dz * fz;
       if (ahead > 0 && Math.abs(dx * fz - dz * fx) < 2.9) clearance = Math.min(clearance, ahead);
+    }
+    for (const person of people) {
+      if (person.health <= 0 || Math.abs(person.x - car.x) > 14 || Math.abs(person.z - car.z) > 14) continue;
+      const px = person.x - car.x; const pz = person.z - car.z;
+      const ahead = px * fx + pz * fz;
+      if (ahead > 0 && Math.abs(px * fz - pz * fx) < 1.6) clearance = Math.min(clearance, ahead);
     }
     for (let obstacle = -2; obstacle < traffic.length; obstacle += 1) {
       if (obstacle === index || obstacle >= 0 && traffic[obstacle].state === 'claimed') continue;

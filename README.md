@@ -77,3 +77,34 @@ To learn more about React Native, take a look at the following resources:
 - [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
 - [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
 - [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+
+### Open City — Phase 1 player bikes
+
+The game uses React Native/TypeScript, React Native Filament for 3D rendering,
+MMKV for progress, and the existing fixed-step simulation and fleet system.
+
+Open **Pause → Fleet → Bike Garage** to select a superbike, naked bike, scooter,
+or cruiser. Purchase at West Depot, then call an owned bike in free roam.
+Use the normal vehicle prompt to mount/dismount, left/right to steer, Go to
+accelerate, and Brake to stop (hold to reverse). Bikes lean automatically.
+The bike instruments show speed, simulated RPM/gear, lean, and rechargeable
+acceleration-assist charge; charge recovers while stopped and retains a reserve.
+The existing nitro control and chase camera remain available.
+
+All four bike models and their static seated riders are **primitive placeholders**,
+explicitly labeled in the garage and HUD. Each type has a distinct silhouette,
+color and handling. No downloaded/licensed bike asset is implied.
+
+To add a bike, extend `BikeId` and `BIKES` in `src/Games/OpenCity/bikes.ts`, register
+its road vehicle in `campaign.ts`, and add matching body/rider nodes in
+`scripts/build_open_city_bikes.py`. Keep the body node named after the vehicle ID
+and the rider node named `<id>_rider`; update the `vehicleEntities` mapping in
+`CityScene.tsx`. Generate assets using Python with Pillow:
+`python3 scripts/build_open_city_bikes.py`. The output is bundled through the
+existing Android asset source directory. Purchase ownership and location saves
+use the existing registry validation, with no progress-schema reset.
+
+Phase 1 validation: TypeScript, lint, Open City simulation tests, and Android
+Metro bundle. Device playtesting is still required. NPC bike traffic, car LOD,
+world visuals, and streamed interior templates are separate subsequent phases;
+no new car/interior-template API is introduced in Phase 1.

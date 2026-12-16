@@ -1,9 +1,10 @@
 import city from './waterfront.json';
+import {BIKES, type BikeId} from './bikes';
 
 export type Point = {x: number; z: number};
 export type Parking = Point & {yaw: number};
 export type VehicleMode = 'road' | 'boat' | 'air';
-export type VehicleId = 'ferrari' | 'scooter' | 'touring' | 'pickup' | 'apex' | 'boat' | 'helicopter';
+export type VehicleId = BikeId | 'ferrari' | 'scooter' | 'touring' | 'pickup' | 'apex' | 'boat' | 'helicopter';
 export type MissionId = 'handoff' | 'checkpoint' | 'ferry' | 'market' | 'switchback' | 'service' |
   'glass' | 'rough-water' | 'festival' | 'rooftop' | 'lighthouse';
 
@@ -16,7 +17,10 @@ export const DEPOT = {x: -72, z: 63};
 
 export const VEHICLES: Record<VehicleId, {name: string; mode: VehicleMode; price: number; speed: number; unlock?: MissionId}> = {
   ferrari: {name: 'Ferrari', mode: 'road', price: 0, speed: 42},
-  scooter: {name: 'Marina Scooter', mode: 'road', price: 450, speed: 22, unlock: 'handoff'},
+  scooter: {...BIKES.scooter, mode: 'road'},
+  superbike: {...BIKES.superbike, mode: 'road'},
+  naked: {...BIKES.naked, mode: 'road'},
+  cruiser: {...BIKES.cruiser, mode: 'road'},
   touring: {name: 'Touring Coupe', mode: 'road', price: 700, speed: 36, unlock: 'ferry'},
   pickup: {name: 'Service Pickup', mode: 'road', price: 1000, speed: 29, unlock: 'service'},
   apex: {name: 'Apex Supercar', mode: 'road', price: 1850, speed: 48, unlock: 'switchback'},

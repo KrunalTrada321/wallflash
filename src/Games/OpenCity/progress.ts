@@ -54,6 +54,8 @@ export const initialProgress: Progress = {
   pickup: null,
 };
 
+export type SavedLocation = {x: number; z: number; yaw: number; walking: boolean; vehicle: VehicleId; altitude: number};
+const LOCATION_KEY = 'location';
 const PROGRESS_KEY = 'progress';
 let storage: MMKV | undefined;
 
@@ -66,14 +68,15 @@ function unsignedInteger(value: unknown): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
-export function decodeProgress(raw: string | undefined): Progress {
+export function decodeProgress(raw: string | undefined, graphics: Progress['graphics'] = 'balanced'): Progress {
+  const defaults = graphics === initialProgress.graphics ? initialProgress : {...initialProgress, graphics};
   if (!raw) {
-    return initialProgress;
+    return defaults;
   }
   try {
     const saved = JSON.parse(raw) as Partial<Progress> | null;
     if (!saved || (saved.version !== undefined && saved.version !== 1)) {
-      return initialProgress;
+      return defaults;
     }
     const best = saved.bestSeconds;
     const completed = Array.isArray(saved.completed) ? MISSION_IDS.filter(id => saved.completed?.includes(id)) : [];
@@ -98,7 +101,7 @@ export function decodeProgress(raw: string | undefined): Progress {
       muted: saved.muted === true,
       harborStage: saved.harborStage === 'drive' || saved.harborStage === 'handoff' || saved.harborStage === 'complete'
         ? saved.harborStage : 'pickup',
-      graphics: saved.graphics === 'performance' ? 'performance' : 'balanced',
+      graphics: saved.graphics === 'performance' || saved.graphics === 'balanced' ? saved.graphics : graphics,
       completed,
       records,
       medals: Array.isArray(saved.medals) ? MISSION_IDS.filter(id => saved.medals?.includes(id)) : [],
@@ -117,12 +120,26 @@ export function decodeProgress(raw: string | undefined): Progress {
         pickup.x >= -404 && pickup.x <= 150 && Math.abs(pickup.z) <= 240 ? pickup : null,
     };
   } catch {
-    return initialProgress;
+    return defaults;
   }
 }
 
-export function readProgress(): Progress {
-  return decodeProgress(getStorage().getString(PROGRESS_KEY));
+export function decodeLocation(raw: string | undefined): SavedLocation | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as SavedLocation;
+    if (!value || ![value.x, value.z, value.yaw, value.altitude].every(Number.isFinite) ||
+      value.x < -404 || value.x > 150 || Math.abs(value.z) > 240 || value.altitude < 0 || value.altitude > 65 ||
+      typeof value.walking !== 'boolean' || !VEHICLE_IDS.includes(value.vehicle)) return null;
+    return value;
+  } catch { return null; }
+}
+
+export function readLocation() { return decodeLocation(getStorage().getString(LOCATION_KEY)); }
+export function saveLocation(location: SavedLocation) { getStorage().set(LOCATION_KEY, JSON.stringify(location)); }
+
+export function readProgress(graphics: Progress['graphics'] = 'balanced'): Progress {
+  return decodeProgress(getStorage().getString(PROGRESS_KEY), graphics);
 }
 
 export function saveProgress(progress: Progress) {

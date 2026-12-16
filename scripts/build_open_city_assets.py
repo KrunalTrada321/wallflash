@@ -1060,15 +1060,41 @@ def make_speedboat():
 
 def make_helicopter():
     mesh = Mesh()
-    mesh.box(0, .45, .12, 1.8, .96, 2.72, "#cf873a", "sports_paint")
-    mesh.box(0, .73, 1.17, 1.59, .61, .94, "#334f61", "glass")
-    mesh.box(0, .87, -2.17, .29, .32, 2.4, "#bb793d", "sports_paint")
-    mesh.box(0, 1.05, -3.24, .15, .65, .31, "#647880")
-    mesh.box(0, 1.35, .11, .16, .40, .16, "#44535e", "metal")
+    # A tapered cabin and tail use small rings, keeping the silhouette smooth on mobile.
+    rings = [(-1.25, .48, .48, .69), (-.80, .82, .68, .72),
+             (.42, .91, .72, .73), (1.15, .71, .60, .69), (1.62, .18, .29, .54)]
+    sides = 12
+    for (z0, rx0, ry0, cy0), (z1, rx1, ry1, cy1) in zip(rings, rings[1:]):
+        for i in range(sides):
+            a, b = (math.tau * n / sides for n in (i, i + 1))
+            points = [(math.sin(t) * rx, cy + math.cos(t) * ry, z)
+                      for t, rx, ry, cy, z in ((a, rx0, ry0, cy0, z0), (b, rx0, ry0, cy0, z0),
+                                                (b, rx1, ry1, cy1, z1), (a, rx1, ry1, cy1, z1))]
+            mid = (a + b) / 2
+            window = z0 >= .42 and math.cos(mid) > .20 and abs(math.sin(mid)) < .95
+            mesh.face(list(reversed(points)), (math.sin(mid), math.cos(mid), .18), '#274353' if window else '#d68c3f',
+                      'glass' if window else 'sports_paint')
+    # Window pillars, cabin door details, and roof cowling.
+    for side in (-1, 1):
+        x = side * .84
+        mesh.box(x, .57, -.36, .025, .62, 1.13, '#8f5b32', 'metal')
+        mesh.box(x * 1.015, .83, -.40, .035, .035, .90, '#e9c69d', 'metal')
+        mesh.box(x * 1.02, .69, -.67, .045, .045, .22, '#303d45', 'metal')
+        mesh.box(side * .49, 1.03, .86, .065, .47, .065, '#d5a25e', 'metal')
+    mesh.box(0, 1.27, -.42, .93, .22, 1.08, '#7a5b43', 'metal')
+    mesh.box(0, 1.35, .11, .19, .40, .19, '#44535e', 'metal')
+    # Tail boom, stabilizers and a visible tail rotor.
+    mesh.box(0, .81, -2.14, .31, .30, 2.38, '#bd7839', 'sports_paint')
+    mesh.box(0, .96, -3.27, .14, .68, .35, '#546977', 'metal')
+    mesh.box(0, .90, -2.74, 1.12, .07, .40, '#b9773b', 'sports_paint')
+    mesh.box(.12, 1.19, -3.24, .10, .10, .10, '#313c43', 'metal')
+    mesh.box(.18, .87, -3.28, .05, .70, .07, '#2d3940', 'metal')
+    mesh.box(.18, 1.18, -3.61, .05, .07, .72, '#2d3940', 'metal')
+    mesh.box(0, .62, 1.57, .26, .13, .04, '#e8e2c1', 'car_head')
     for x in (-.79, .79):
-        mesh.box(x, .086, .0, .12, .11, 3.12, "#343c4a", "metal")
+        mesh.box(x, .086, .0, .12, .11, 3.12, '#343c4a', 'metal')
         for z in (-.75, .75):
-            mesh.box(x, .14, z, .09, .54, .09, "#6d808b", "metal")
+            mesh.box(x, .14, z, .09, .54, .09, '#6d808b', 'metal')
     return mesh
 
 

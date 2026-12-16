@@ -19,6 +19,8 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import CityScene, {type GameHud, type JobCommand, type VehicleCommand} from '../../Games/OpenCity/CityScene';
 import GameControls from '../../Games/OpenCity/GameControls';
+import {BikeGarage, BikeHud} from '../../Games/OpenCity/BikeHud';
+import {isBike} from '../../Games/OpenCity/bikes';
 import CityLoading from '../../Games/OpenCity/CityLoading';
 import ArcadeCabinet from '../../Games/OpenCity/ArcadeCabinet';
 import {FullCityMap, Minimap, type MapViewport} from '../../Games/OpenCity/CityMap';
@@ -36,11 +38,14 @@ import {
   initialProgress,
   purchaseVehicle,
   readProgress,
+  readLocation,
+  saveLocation,
   recordHarborProgress,
   saveProgress,
   type Progress,
 } from '../../Games/OpenCity/progress';
 import {WEAPONS, weaponInfo, type StreetAction, type Weapon} from '../../Games/OpenCity/streetLife';
+import {defaultGraphics} from '../../Games/OpenCity/runtime';
 
 const GameScene = memo(CityScene);
 const MINT = '#8ce9e3';
@@ -95,10 +100,15 @@ function HudButton({icon, label, onPress, marked = false, caption, primary = fal
   );
 }
 
-function RifleTrigger({trigger, tap}: {trigger: SharedValue<{held: boolean; id: number}>; tap: () => void}) {
-  const gesture = useMemo(() => Gesture.LongPress().minDuration(0).maxDistance(90).shouldCancelWhenOutside(false)
+function RifleTrigger({trigger, orbit, pitch, tap}: {trigger: SharedValue<{held: boolean; id: number}>; orbit: SharedValue<number>; pitch: SharedValue<number>; tap: () => void}) {
+  const gesture = useMemo(() => Gesture.Pan().minDistance(0).maxPointers(1).shouldCancelWhenOutside(false)
     .onBegin(() => {trigger.value = {held: true, id: trigger.value.id + 1};})
-    .onFinalize(() => {trigger.value = {held: false, id: trigger.value.id};}), [trigger]);
+    .onChange(({changeX, changeY}) => {
+      const angle = orbit.value - changeX * 0.008;
+      orbit.value = Math.atan2(Math.sin(angle), Math.cos(angle));
+      pitch.value = Math.max(-1.03, Math.min(0.96, pitch.value - changeY * 0.009));
+    })
+    .onFinalize(() => {trigger.value = {held: false, id: trigger.value.id};}), [trigger, orbit, pitch]);
   const pressed = useAnimatedStyle(() => ({opacity: trigger.value.held ? 0.72 : 1}), [trigger]);
   return (
     <GestureDetector gesture={gesture}>
@@ -112,11 +122,25 @@ function RifleTrigger({trigger, tap}: {trigger: SharedValue<{held: boolean; id: 
   );
 }
 
+function JumpButton({climb}: {climb: SharedValue<number>}) {
+  const gesture = useMemo(() => Gesture.Pan().minDistance(0).shouldCancelWhenOutside(false)
+    .onBegin(() => {climb.value = 1;})
+    .onFinalize(() => {climb.value = 0;}), [climb]);
+  return <GestureDetector gesture={gesture}><Animated.View accessible accessibilityRole="button"
+    accessibilityLabel="Jump. Hold to fly with the jetpack" style={[styles.iconButton, styles.captionButton]}>
+    <Ionicons name="arrow-up-outline" size={22} color={WHITE} /><Text style={styles.buttonCaption}>Jump</Text>
+  </Animated.View></GestureDetector>;
+}
+
 function loadProgress() {
+  let graphics: Progress['graphics'] = 'balanced';
   try {
-    return {progress: readProgress(), readable: true};
+    graphics = defaultGraphics(DeviceInfo.isLowRamDevice(), DeviceInfo.getTotalMemorySync());
+  } catch { /* Use balanced graphics if device information is unavailable. */ }
+  try {
+    return {progress: readProgress(graphics), location: readLocation(), readable: true};
   } catch {
-    return {progress: initialProgress, readable: false};
+    return {progress: {...initialProgress, graphics}, location: null, readable: false};
   }
 }
 
@@ -145,6 +169,7 @@ export default function OpenCityGame() {
   const cueId = useRef(0);
   const progressRef = useRef(loaded.progress);
   const lastHud = useRef<GameHud | null>(null);
+  const lastLocationSave = useRef(0);
   const handledAttempt = useRef(0);
   const jobSerial = useRef(loaded.progress.activeJob ? 1 : 0);
   const vehicleSerial = useRef(0);
@@ -207,6 +232,20 @@ export default function OpenCityGame() {
     setRunning(false);
   }, [joystick, gas, brake, steerLeft, steerRight, climb, descend, trigger, autoRun]);
 
+  const persistLocation = useCallback((snapshot: GameHud | null) => {
+    if (!loaded.readable || !snapshot) return;
+    const drivingOwned = !snapshot.walking && snapshot.personalVehicle && progressRef.current.owned.includes(snapshot.vehicle);
+    // Mission loaners can be restored while their mission is active.
+    const drivingLoaner = !snapshot.walking && snapshot.mission === 'running' &&
+      snapshot.missionId !== null && CAMPAIGN[snapshot.missionId].loaner === snapshot.vehicle;
+    try {
+      saveLocation({x: snapshot.x, z: snapshot.z, yaw: snapshot.yaw, walking: !drivingOwned && !drivingLoaner,
+        vehicle: snapshot.vehicle, altitude: drivingOwned || drivingLoaner ? snapshot.altitude : 0});
+      lastLocationSave.current = Date.now();
+    } catch { setSaveError(true); }
+  }, [loaded.readable]);
+  const stopAutoRun = useCallback(() => setRunning(false), []);
+
   const showOverlay = useCallback((next: Overlay) => {
     overlayRef.current = next;
     paused.value = next !== null || AppState.currentState !== 'active';
@@ -236,13 +275,13 @@ export default function OpenCityGame() {
           break;
         case 'result':
           break;
-          break;
         default:
           showOverlay('pause');
       }
       return true;
     });
     return () => {
+      persistLocation(lastHud.current);
       focusedRef.current = false;
       paused.value = true;
       clearControls();
@@ -253,7 +292,7 @@ export default function OpenCityGame() {
         Orientation.lockToPortrait();
       }
     };
-  }, [paused, clearControls, showOverlay, navigation]));
+  }, [paused, clearControls, showOverlay, navigation, persistLocation]));
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
@@ -261,11 +300,12 @@ export default function OpenCityGame() {
       setActive(foreground);
       paused.value = !foreground || !focusedRef.current || overlayRef.current !== null;
       if (!foreground) {
+        persistLocation(lastHud.current);
         clearControls();
       }
     });
     return () => sub.remove();
-  }, [paused, clearControls]);
+  }, [paused, clearControls, persistLocation]);
 
   const loadedScene = hud !== null;
   useEffect(() => {
@@ -316,6 +356,7 @@ export default function OpenCityGame() {
     }
     const previous = lastHud.current;
     lastHud.current = next;
+    if (introDone && Date.now() - lastLocationSave.current >= 2000) persistLocation(next);
     if (!previous || previous.walking !== next.walking || previous.canInteract !== next.canInteract
       || previous.exitRequested !== next.exitRequested || previous.exitBlocked !== next.exitBlocked
       || previous.attempt !== next.attempt || previous.mission !== next.mission
@@ -331,6 +372,7 @@ export default function OpenCityGame() {
       || previous.missionId !== next.missionId || previous.vehicle !== next.vehicle || previous.vehicleLabel !== next.vehicleLabel
       || previous.personalParking?.x !== next.personalParking?.x || previous.personalParking?.z !== next.personalParking?.z
       || previous.health !== next.health || previous.hurt !== next.hurt || previous.activity !== next.activity
+      || previous.bikeCharge !== next.bikeCharge || previous.bikeSteering !== next.bikeSteering
       || previous.altitude !== next.altitude) {
       setHud(next);
     }
@@ -393,7 +435,7 @@ export default function OpenCityGame() {
       if (completed) emitCue('result');
       showOverlay('result');
     } else if (updated !== latest) commit(updated);
-  }, [commit, showOverlay, emitCue, clearControls]);
+  }, [commit, showOverlay, emitCue, clearControls, introDone, persistLocation]);
 
   function recenterCamera() {
     orbit.value = 0;
@@ -547,12 +589,15 @@ export default function OpenCityGame() {
         vehicleCommand={vehicleCommand}
         availableJobs={availableJobs}
         initialPickup={loaded.progress.pickup}
+        initialLocation={loaded.location}
+        allowSavedVehicle={!!loaded.location && loaded.progress.owned.includes(loaded.location.vehicle)}
         engineLevel={engineLevel}
         streetAction={streetAction}
         equippedWeapon={equippedWeapon}
         harborInteraction={harborInteraction}
         resumeHarborStage={loaded.progress.harborStage}
         performanceMode={progress.graphics === 'performance'}
+        renderingEnabled={active && focused}
         onHud={onHud}
         onAssetsLoaded={setAssetsLoaded}
       />
@@ -560,16 +605,16 @@ export default function OpenCityGame() {
       {showHud && (
         <>
           {hud.hurt && <View pointerEvents="none" style={styles.damageEdge} />}
-          <GameControls joystick={joystick} orbit={orbit} pitch={pitch} throttle={gas}
+          <GameControls joystick={joystick} autoRun={autoRun} stopAutoRun={stopAutoRun} orbit={orbit} pitch={pitch} throttle={gas}
             brake={brake} steerLeft={steerLeft} steerRight={steerRight} climb={climb} activateNitro={activateNitro}
-            nitroSeconds={hud.nitroSeconds} nitroReady={hud.nitro === 1 && hud.nitroSeconds === 0 && !hud.exitRequested}
+            nitroSeconds={hud.nitroSeconds} nitro={hud.nitro} nitroReady={hud.nitro === 1 && hud.nitroSeconds === 0 && !hud.exitRequested}
             descend={descend} vehicleMode={currentVehicle.mode} walking={hud.walking} />
           <View style={styles.hud} pointerEvents="box-none">
             <View style={styles.instrumentColumn} pointerEvents="box-none">
               {hud.walking && <View style={styles.vitals} accessibilityLabel={'Health ' + hud.health}>
                 <Ionicons name="heart" size={15} color={hud.health <= 28 ? '#ffc0ad' : MINT} />
                 <View style={styles.healthTrack}>
-                  <View style={[styles.healthFill, {width: `${hud.health}%`}, hud.health <= 28 && styles.healthLow]} />
+                  <View style={[styles.healthFill, {width: `${hud.health / 2}%`}, hud.health <= 28 && styles.healthLow]} />
                 </View>
                 <Text style={styles.healthNumber}>{hud.health}</Text>
               </View>}
@@ -580,17 +625,21 @@ export default function OpenCityGame() {
                     {isDelivering && !!currentMission?.seconds ? '  /  ' + Math.ceil(hud.remaining) + 's' : ''}</Text>
                 </View>
               )}
+              {isDelivering && <HudButton icon="close-circle-outline" label="Cancel mission" caption="Cancel" onPress={() => leaveJob()} />}
               {!!notice && <Text style={styles.instrumentText}>{notice}</Text>}
-              {steering && (
+              {steering && hud && isBike(hud.vehicle) && <BikeHud id={hud.vehicle} speed={hud.speed}
+                steering={hud.bikeSteering} charge={hud.bikeCharge} />}
+              {steering && !isBike(hud.vehicle) && (
                 <Pressable style={styles.speedometer} accessibilityRole={currentVehicle.mode === 'road' ? 'button' : undefined}
                   accessibilityLabel={currentVehicle.mode === 'road' ? `${kmh} kilometers per hour. Sound horn` : `${kmh} kilometers per hour`}
                   onPress={currentVehicle.mode === 'road' ? () => emitCue('horn') : undefined}>
                   <Text style={styles.speed}>{kmh}<Text style={styles.speedUnits}> km/h</Text></Text>
-                  {currentVehicle.mode === 'road' && <View style={styles.nitroTrack}><View
-                    style={[styles.nitroFill, {width: `${hud.nitro * 100}%`}]} /></View>}
                   {currentVehicle.mode === 'air' && <Text style={styles.instrumentText}>{Math.round(hud.altitude)} m altitude</Text>}
                 </Pressable>
               )}
+              {steering && hud.canInteract && <HudButton icon={hud.exitRequested ? 'close' : 'exit-outline'}
+                label={hud.exitRequested ? 'Cancel exit' : 'Exit ' + hud.vehicleLabel}
+                caption={hud.exitRequested ? 'Cancel' : 'Exit'} onPress={enterOrExit} />}
               {(hud.exitRequested || hud.exitBlocked) && (
                 <Text style={styles.instrumentText}>{hud.exitRequested ? 'Stopping…' :
                   currentVehicle.mode === 'air' ? 'Land on a marked H pad to exit' : 'Move to a clear spot to exit'}</Text>
@@ -606,7 +655,7 @@ export default function OpenCityGame() {
               <Ionicons name={hud.hit ? 'close' : 'add'} size={20} color={hud.knockdown ? MINT : hud.hit ? PINK : WHITE} />
             </View>
           )}
-          {hud.canInteract && (
+          {hud.canInteract && !steering && (
             <View style={styles.vehicleAction} pointerEvents="box-none">
               <HudButton icon={steering ? hud.exitRequested ? 'close' : 'exit-outline' : 'enter-outline'}
                 label={steering ? hud.exitRequested ? 'Cancel exit' : 'Exit ' + hud.vehicleLabel : 'Enter ' + hud.vehicleLabel}
@@ -658,8 +707,8 @@ export default function OpenCityGame() {
                   ))}
                 </View>}
                 <View style={styles.streetRow} pointerEvents="box-none">
-                  <HudButton icon="arrow-up-outline" label="Jump forward" caption="Jump" onPress={() => sendStreetAction('jump')} />
-                  {!inside && (weapon === 'gun' ? <RifleTrigger trigger={trigger} tap={() => sendStreetAction('attack')} /> :
+                  <JumpButton climb={climb} />
+                  {!inside && (weapon === 'gun' ? <RifleTrigger trigger={trigger} orbit={orbit} pitch={pitch} tap={() => sendStreetAction('attack')} /> :
                     <HudButton icon={WEAPON_ICON.fists} label="Punch" caption="Punch" onPress={() => sendStreetAction('attack')} marked primary />)}
                 </View>
               </View>
@@ -776,7 +825,14 @@ export default function OpenCityGame() {
                   </View>
                 ) : (
                   <ScrollView style={styles.panelScroll}>
-                    {VEHICLE_IDS.map(id => {
+                    <BikeGarage owned={progress.owned} cash={progress.cash} canCall={canCall}
+                      canBuy={!!hud && !hud.insideMall && Math.hypot(hud.x - DEPOT.x, hud.z - DEPOT.z) <= 12}
+                      buy={buyVehicle} call={callVehicle} route={() => {
+                        setWaypoint({...DEPOT, id: 'bike-depot', name: 'West Depot', icon: 'bicycle'});
+                        showOverlay(null);
+                      }} />
+                    <Text style={styles.panelDetail}>Purchase bikes at West Depot. Call an owned bike in free roam.</Text>
+                    {VEHICLE_IDS.filter(id => !isBike(id)).map(id => {
                       const vehicle = VEHICLES[id];
                       const owned = progress.owned.includes(id);
                       const locked = vehicle.unlock && !progress.completed.includes(vehicle.unlock);
@@ -842,8 +898,6 @@ const styles = StyleSheet.create({
   speedometer: {paddingHorizontal: 8, paddingBottom: 7, backgroundColor: '#21172cbb'},
   speed: {color: WHITE, fontSize: 26, fontWeight: '900', fontVariant: ['tabular-nums'], letterSpacing: -0.8},
   speedUnits: {fontSize: 10, fontWeight: '700', letterSpacing: 0},
-  nitroTrack: {width: 74, height: 3, backgroundColor: '#ffffff30', overflow: 'hidden'},
-  nitroFill: {height: '100%', backgroundColor: MINT},
   mapColumn: {flexDirection: 'row', alignItems: 'flex-start', gap: 6},
   iconButton: {minWidth: 46, minHeight: 46, borderRadius: 23, backgroundColor: '#112a32cc', borderColor: '#8cbdc47d',
     borderWidth: 1, alignItems: 'center', justifyContent: 'center'},

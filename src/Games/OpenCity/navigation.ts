@@ -69,8 +69,8 @@ function nearestStreet(location: WorldPoint, street: Graph, radius: number): Roa
     const t = Math.max(0, Math.min(1, ((location.x - a.x) * dx + (location.z - a.z) * dz) / (edge.length * edge.length)));
     const point = {x: a.x + dx * t, z: a.z + dz * t};
     return {edge, point, fromA: edge.length * t, gap: distance(location, point)};
-  }).sort((a, b) => a.gap - b.gap);
-  return projections.find(candidate => candidate.gap < 68 && clearSegment(location, candidate.point, radius));
+  }).filter(candidate => candidate.gap < 68).sort((a, b) => a.gap - b.gap);
+  return projections.find(candidate => clearSegment(location, candidate.point, radius));
 }
 
 export function findStreetRoute(origin: WorldPoint, destination: Waypoint, walking: boolean, inside: boolean): WorldPoint[] {

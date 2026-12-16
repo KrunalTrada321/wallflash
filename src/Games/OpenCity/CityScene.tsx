@@ -12,7 +12,6 @@ import {
   useWorkletEffect,
   type Entity,
   type DynamicResolutionOptions,
-  type EngineConfig,
   type FilamentInstance,
   type Float3,
   type FrameInfo,
@@ -104,7 +103,8 @@ const PERFORMANCE_RESOLUTION: DynamicResolutionOptions = {
   enabled: true, homogeneousScaling: true, minScale: [0.52, 0.52], maxScale: [0.82, 0.82],
 };
 const FRAME_RATE_OPTIONS = {headRoomRatio: 0.15, scaleRate: 1 / 8};
-const REALME_ENGINE_CONFIG: EngineConfig & {disableAndroidFrameTimestamps: number} = {disableAndroidFrameTimestamps: 1};
+const REALME_FRAME_RATE_OPTIONS = {...FRAME_RATE_OPTIONS, interval: 2};
+const REALME_RESOLUTION: DynamicResolutionOptions = {...SCENE_RESOLUTION, maxScale: [0.88, 0.88]};
 let nextSceneId = 0;
 export const CITY_ASSET_COUNT = 19;
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
@@ -1225,13 +1225,12 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
 
 export default function CityScene(props: SceneProps) {
   const [adaptiveDetail, setAdaptiveDetail] = useState(false);
-  // This model has stalled in native window frame-timestamp queries on both Android backends.
   const affectedDevice = Platform.OS === 'android' && Platform.constants.Model === 'RMX3782';
+  const balancedResolution = affectedDevice ? REALME_RESOLUTION : SCENE_RESOLUTION;
   return (
-    <FilamentScene backend={affectedDevice ? 'vulkan' : undefined} config={affectedDevice ? REALME_ENGINE_CONFIG : undefined}
-      shadowing={false} postProcessing
-      frameRateOptions={FRAME_RATE_OPTIONS}
-      dynamicResolutionOptions={props.performanceMode || adaptiveDetail ? PERFORMANCE_RESOLUTION : SCENE_RESOLUTION} antiAliasing="FXAA">
+    <FilamentScene backend={affectedDevice ? 'vulkan' : undefined} shadowing={false} postProcessing
+      frameRateOptions={affectedDevice ? REALME_FRAME_RATE_OPTIONS : FRAME_RATE_OPTIONS}
+      dynamicResolutionOptions={props.performanceMode || adaptiveDetail ? PERFORMANCE_RESOLUTION : balancedResolution} antiAliasing="FXAA">
       <SceneContent {...props} onDetailChange={setAdaptiveDetail} />
     </FilamentScene>
   );

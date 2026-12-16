@@ -628,7 +628,7 @@ export default function OpenCityGame() {
         harborInteraction={harborInteraction}
         resumeHarborStage={loaded.progress.harborStage}
         performanceMode={progress.graphics === 'performance'}
-        renderingEnabled={active && focused}
+        renderingEnabled={active && focused && overlay !== 'wallet' && overlay !== 'map'}
         onHud={onHud}
         onAssetsLoaded={setAssetsLoaded}
       />

@@ -2,7 +2,8 @@
 from build_open_city_assets import Mesh
 
 SPECS = [('superbike', '#ff536d', 2.15), ('naked', '#51e7c5', 2.05),
-         ('scooter', '#ffc46b', 1.95), ('cruiser', '#9389ff', 2.45)]
+         ('scooter', '#ffc46b', 1.95), ('cruiser', '#9389ff', 2.45),
+         ('apexBike', '#51a8ff', 2.19), ('cometBike', '#efbc49', 2.06)]
 
 
 def build():
@@ -22,9 +23,14 @@ def build():
         mesh.box(0, .42, 0, .28, .20, length * .65, '#455261', 'metal')
         mesh.box(0, .74, -.20, .43, .13, .64, '#202934', 'car_rubber')
         mesh.box(0, .63, .28, .47, .35, .55, color, 'car_paint')
-        if name == 'superbike':
+        if name in ('superbike', 'apexBike', 'cometBike'):
             mesh.box(0, .48, .60, .55, .48, .38, color, 'car_paint')
             mesh.box(0, 1.04, .64, .39, .19, .10, '#416274', 'glass')
+            if name != 'superbike':
+                for side in (-1, 1):
+                    mesh.box(side * .27, .56, .40, .09, .18, .65, '#263444', 'metal')
+                    mesh.box(side * .13, .88, .80, .12, .075, .09, '#e6f9ff', 'car_head')
+                mesh.box(0, .76, -.59, .34, .12, .38, color, 'car_paint')
         if name == 'scooter':
             mesh.box(0, .36, .58, .50, .67, .16, color, 'car_paint')
         if name == 'cruiser':
@@ -42,7 +48,7 @@ def build():
             rider.box(side * .26, .50, -.10, .15, .43, .18, '#28323f')
             rider.box(side * .25, 1.03, .18, .12, .12, .62, '#25394b')
         parts.append((name + '_rider', rider, None, None))
-    Mesh().write('player_bikes_placeholder', parts=parts)
+    Mesh().write('player_bikes_placeholder', parts=parts, copies={'public_apexBike': 'apexBike', 'public_cometBike': 'cometBike'})
 
 
 if __name__ == '__main__':

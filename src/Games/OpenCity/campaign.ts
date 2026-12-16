@@ -1,4 +1,5 @@
 import city from './waterfront.json';
+import highlands from './highlands.json';
 import {BIKES, type BikeId} from './bikes';
 
 export type Point = {x: number; z: number};
@@ -6,7 +7,7 @@ export type Parking = Point & {yaw: number};
 export type VehicleMode = 'road' | 'boat' | 'air';
 export type VehicleId = BikeId | 'ferrari' | 'scooter' | 'touring' | 'pickup' | 'apex' | 'boat' | 'helicopter';
 export type MissionId = 'handoff' | 'checkpoint' | 'ferry' | 'market' | 'switchback' | 'service' |
-  'glass' | 'rough-water' | 'festival' | 'rooftop' | 'lighthouse';
+  'glass' | 'rough-water' | 'festival' | 'rooftop' | 'lighthouse' | 'coastal-circuit' | 'highland-run';
 
 export const WATER_DOCKS = [{x: 88, z: 56, yaw: 0}, {x: 112, z: -142, yaw: 0}];
 export const AIR_PADS = [{x: 77, z: 104, yaw: 0}, {x: -307, z: -99, yaw: Math.PI / 2}, {x: 129, z: -145, yaw: 0}];
@@ -21,6 +22,8 @@ export const VEHICLES: Record<VehicleId, {name: string; mode: VehicleMode; price
   superbike: {...BIKES.superbike, mode: 'road'},
   naked: {...BIKES.naked, mode: 'road'},
   cruiser: {...BIKES.cruiser, mode: 'road'},
+  apexBike: {...BIKES.apexBike, mode: 'road'},
+  cometBike: {...BIKES.cometBike, mode: 'road'},
   touring: {name: 'Touring Coupe', mode: 'road', price: 700, speed: 36, unlock: 'ferry'},
   pickup: {name: 'Service Pickup', mode: 'road', price: 1000, speed: 29, unlock: 'service'},
   apex: {name: 'Apex Supercar', mode: 'road', price: 1850, speed: 48, unlock: 'switchback'},
@@ -79,6 +82,19 @@ export const CAMPAIGN: Record<MissionId, Mission> = {
     start: {x: 77, z: 111}, after: 'rooftop', reward: 700, seconds: 135, loaner: 'helicopter', launch: AIR_PADS[0],
     objectives: [{...AIR_PADS[2], label: 'Land on the island to unload', mode: 'air', kind: 'stop'},
       {...AIR_PADS[0], label: 'Return to the harbor pad', mode: 'air', kind: 'stop'}]},
+  'coastal-circuit': {name: 'South Coast Circuit', icon: 'flag-outline', district: 'South Beach',
+    start: {x: 71, z: 239}, launch: {x: 65, z: 239, yaw: 0}, loaner: 'apexBike', reward: 275, seconds: 105,
+    objectives: city.coast.raceGates.map((index, gate) => {
+      const {x, z} = city.coast.road[index];
+      return road(x, z, gate === city.coast.raceGates.length - 1 ? 'Finish the circuit' : `Coastal gate ${gate + 1}`);
+    })},
+  'highland-run': {name: 'Highland Run', icon: 'flag-outline', district: 'Southern Highlands',
+    start: {x: -379, z: 221}, launch: {x: -384, z: 222, yaw: 0},
+    loaner: 'pickup', reward: 340, seconds: 155,
+    objectives: highlands.roads[0].points.filter((_, index, points) =>
+      index > 0 && (index % 10 === 0 && index < points.length - 5 || index === points.length - 1),
+    ).map(({x, z}, index, gates) =>
+      road(x, z, index === gates.length - 1 ? 'Finish at the coastal junction' : `Highland gate ${index + 1}`))},
 };
 export const MISSION_IDS = Object.keys(CAMPAIGN) as MissionId[];
 

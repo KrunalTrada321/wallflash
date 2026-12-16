@@ -1,4 +1,5 @@
 import city from './waterfront.json';
+import highlands from './highlands.json';
 import {freeSpace, type HarborStage} from './simulation';
 
 export type WorldPoint = {x: number; z: number};
@@ -10,6 +11,8 @@ export const LANDMARKS: readonly Waypoint[] = [
   {...harbor.dispatch, id: 'dispatch', name: 'Marina Dispatch', icon: 'cube-outline'},
   {x: 76, z: 55, id: 'promenade', name: 'Harbor Promenade', icon: 'water-outline'},
   {x: 28, z: 24, id: 'park', name: 'Harbor Park', icon: 'leaf-outline'},
+  {x: 49, z: 412, id: 'south-beach', name: 'South Beach', icon: 'sunny-outline'},
+  ...highlands.waypoints,
 ];
 
 export function harborWaypoint(stage: HarborStage, walking: boolean, inside: boolean): Waypoint | null {
@@ -44,16 +47,30 @@ function graph(): Graph {
   const nodes = streetsZ.flatMap(z => streetsX.map(x => ({x, z})));
   const edges: Edge[] = [];
   const adjacent: Graph['adjacent'] = nodes.map(() => []);
+  function connect(a: number, b: number) {
+    if (!clearSegment(nodes[a], nodes[b], 1.2)) return;
+    const length = distance(nodes[a], nodes[b]);
+    edges.push({a, b, length});
+    adjacent[a].push({to: b, distance: length});
+    adjacent[b].push({to: a, distance: length});
+  }
   for (let a = 0; a < nodes.length; a += 1) {
     const neighbours = [];
     if (a % streetsX.length < streetsX.length - 1) neighbours.push(a + 1);
     if (a + streetsX.length < nodes.length) neighbours.push(a + streetsX.length);
-    for (const b of neighbours) {
-      if (!clearSegment(nodes[a], nodes[b], 1.2)) continue;
-      const length = distance(nodes[a], nodes[b]);
-      edges.push({a, b, length});
-      adjacent[a].push({to: b, distance: length});
-      adjacent[b].push({to: a, distance: length});
+    for (const b of neighbours) connect(a, b);
+  }
+  for (const route of [city.coast.road, ...highlands.roads.map(road => road.points)]) {
+    let last = -1;
+    for (const point of route) {
+      let next = nodes.findIndex(node => distance(node, point) === 0);
+      if (next < 0) {
+        next = nodes.length;
+        nodes.push(point);
+        adjacent.push([]);
+      }
+      if (last >= 0 && next !== last) connect(last, next);
+      last = next;
     }
   }
   streetGraph = {nodes, edges, adjacent};

@@ -1,4 +1,5 @@
 import {MMKV} from 'react-native-mmkv';
+import city from './waterfront.json';
 import {DELIVERY_REWARD, DELIVERY_SECONDS, HARBOR_REWARD, MAX_ENGINE_LEVEL, type HarborStage} from './simulation';
 import {CAMPAIGN, MISSION_IDS, VEHICLE_IDS, VEHICLES, type MissionId, type Parking, type VehicleId} from './campaign';
 
@@ -117,7 +118,8 @@ export function decodeProgress(raw: string | undefined, graphics: Progress['grap
         ? {...active, remaining: Math.max(0, Math.min(CAMPAIGN[active.id].seconds, active.remaining))} : null,
       pickup: pickup && owned.includes(pickup.vehicle) &&
         [pickup.x, pickup.z, pickup.yaw].every(Number.isFinite) &&
-        pickup.x >= -404 && pickup.x <= 150 && Math.abs(pickup.z) <= 240 ? pickup : null,
+        pickup.x >= city.bounds.west && pickup.x <= city.water.limitX &&
+        pickup.z >= city.bounds.north && pickup.z <= city.bounds.south ? pickup : null,
     };
   } catch {
     return defaults;
@@ -129,7 +131,8 @@ export function decodeLocation(raw: string | undefined): SavedLocation | null {
   try {
     const value = JSON.parse(raw) as SavedLocation;
     if (!value || ![value.x, value.z, value.yaw, value.altitude].every(Number.isFinite) ||
-      value.x < -404 || value.x > 150 || Math.abs(value.z) > 240 || value.altitude < 0 || value.altitude > 65 ||
+      value.x < city.bounds.west || value.x > city.water.limitX || value.z < city.bounds.north || value.z > city.bounds.south ||
+      value.altitude < 0 || value.altitude > 65 ||
       typeof value.walking !== 'boolean' || !VEHICLE_IDS.includes(value.vehicle)) return null;
     return value;
   } catch { return null; }

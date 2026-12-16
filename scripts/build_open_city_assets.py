@@ -47,7 +47,9 @@ SURFACES = {
 }
 SIGNS = ("MARINA", "HARBOR CLUB", "MARKET", "OCEAN CAFE", "GALLERY", "PIER 04",
          "HARBOR GALLERIA", "DISPATCH", "INFORMATION", "ARCADE", "COFFEE", "FLIGHT PAD")
-SIGN_ROWS = 12
+BUILDING_SIGNS = SIGNS
+SIGNS += ("SOUTH BEACH",)
+SIGN_ROWS = len(SIGNS)
 
 
 def rgb(color):
@@ -292,23 +294,152 @@ def palm(mesh, x, y, z, size, phase):
     last = (x, y, z)
     for segment in range(1, 7):
         progress = segment / 6
-        point = (x + 0.85 * size * progress ** 2, y + 5.8 * size * progress, z - 0.35 * size * progress ** 2)
+        point = (x + math.sin(phase) * 0.98 * size * progress ** 2, y + 5.8 * size * progress,
+                 z + math.cos(phase) * 0.98 * size * progress ** 2)
         mesh.tube(last, point, size * (0.22 - 0.10 * (segment - 1) / 6), size * (0.22 - 0.10 * progress),
                   "#b18b61" if segment % 2 else "#a77a52")
         last = point
-    for frond in range(9):
-        angle = phase + frond * math.tau / 9
+    for frond in range(10):
+        angle = phase + frond * math.tau / 10
         dx, dz = math.sin(angle), math.cos(angle)
-        length = size * (2.1 + (frond % 3) * 0.32)
-        for part in range(6):
-            t0, t1 = part / 6, (part + 1) / 6
-            points = []
-            for t, side in ((t0, -1), (t0, 1), (t1, 1), (t1, -1)):
-                width = math.sin(math.pi * t) * length * 0.19 * side
-                y = last[1] + size * (1.12 * math.sin(math.pi * t) - 0.62 * t)
-                points.append((last[0] + dx * length * t + dz * width, y, last[2] + dz * length * t - dx * width))
-            mesh.face(points, (0, 1, 0), ("#3b8156", "#4a9562", "#568d4c")[frond % 3])
-            mesh.face(list(reversed(points)), (0, -1, 0), "#37654a", light=0.86)
+        length = size * (2.18 + (frond % 4) * 0.24)
+        arch = 1.0 + (frond % 3) * 0.21
+
+        def leaf(t, side=0, droop=0):
+            return (last[0] + dx * length * t + dz * side,
+                    last[1] + size * (arch * math.sin(math.pi * t) - 0.65 * t) - droop,
+                    last[2] + dz * length * t - dx * side)
+
+        for part in range(7):
+            t = 0.09 + part * 0.12
+            for side in (-1, 1):
+                width = side * length * math.sin(math.pi * t) * 0.26
+                points = [leaf(t), leaf(t + 0.055), leaf(t + 0.15, width, length * 0.08)]
+                if side < 0:
+                    points.reverse()
+                mesh.face(points, (0, 1, 0), ("#416b3b", "#5b8747", "#719955", "#4e7d41")[(part + frond) % 4])
+                mesh.face(points[::-1], (0, -1, 0), "#435e35")
+
+
+def make_coast(mesh):
+    coast = CITY["coast"]
+    beach = coast["beach"]
+    west, east, north, south = (beach[k] for k in ("west", "east", "north", "south"))
+    mesh.box((west + east) / 2, -0.035, (north + south) / 2, east - west, .046, south - north, "#e5ca94", "tile")
+    mesh.box(east - 4, -0.069, (north + south) / 2, 8, .082, south - north, "#c8aa75", "tile")
+    road = [(point["x"], point["z"]) for point in coast["road"]]
+
+    def edge(index, width, height):
+        x, z = road[index]
+        a, b = road[max(0, index - 1)], road[min(len(road) - 1, index + 1)]
+        dx, dz = b[0] - a[0], b[1] - a[1]
+        scale = width / math.hypot(dx, dz)
+        return x + dz * scale, height, z - dx * scale
+
+    for index in range(len(road) - 1):
+        def strip(left, right, height, color):
+            mesh.face([edge(index, left, height), edge(index + 1, left, height),
+                       edge(index + 1, right, height), edge(index, right, height)], (0, 1, 0), color)
+        strip(-6.45, 6.45, .029, "#d2bd98")
+        strip(-5.65, 5.65, .035, "#454c52")
+        strip(-5.49, -5.32, .041, "#ede4cc")
+        strip(5.32, 5.49, .041, "#ede4cc")
+        if index % 2 == 0:
+            strip(-.095, .095, .041, "#e6be64")
+    for index in range(18):
+        z = north + 5 + index * 9.3
+        palm(mesh, 67 + (index % 3) * 3, .018, z, .72 + (index % 5) * .08, index * 2.3)
+        mesh.box(79, .016, z, 2.1, .08, .86, "#b47550")
+        mesh.box(east + 1.0 + math.sin(index) * .6, -.39, z, 2.1, .008, 5.4, "#acc5b4", "water")
+    mesh.sign(58, 2.9, 291, 7.8, "SOUTH BEACH", facing=-1)
+    mesh.box(49, .02, 290, .19, 3.1, .19, "#576470", "metal")
+    mesh.box(67, .02, 290, .19, 3.1, .19, "#576470", "metal")
+
+
+def broadleaf(mesh, x, y, z, size, phase):
+    trunk = (x + .23 * size, y + 3.2 * size, z + .13 * size)
+    mesh.tube((x, y, z), trunk, .29 * size, .13 * size, "#735941", sides=7)
+    for i in range(5):
+        angle = phase + i * math.tau / 5
+        head = (trunk[0] + math.sin(angle) * size * 1.12, trunk[1] + size * (0.7 + i % 3 * .25),
+                trunk[2] + math.cos(angle) * size * 1.12)
+        mesh.tube(trunk, head, .095 * size, .036 * size, "#806348", sides=5)
+        for level, radius, rise in ((0, .76, -.42), (1, 1.13, 0), (2, .82, .59)):
+            origin = (head[0], head[1] + rise * size, head[2])
+            for side in range(7):
+                a, b = (angle + math.tau * n / 7 for n in (side, side + 1))
+                points = [(origin[0] + math.sin(t) * radius * size, origin[1], origin[2] + math.cos(t) * radius * size)
+                          for t in (a, b)]
+                tip = (origin[0], origin[1] + .62 * size, origin[2])
+                mesh.face([points[0], points[1], tip], (math.sin(a) * .6, .8, math.cos(a) * .6),
+                          ("#536a38", "#657e43", "#7c9451")[(i + level + side) % 3])
+
+
+def make_highlands(mesh):
+    data = json.loads((ROOT / "src/Games/OpenCity/highlands.json").read_text())
+    west, north, step, heights = (data[key] for key in ("west", "north", "step", "heights"))
+    rng = random.Random(863)
+
+    def elevation(x, z):
+        col, row = (x - west) / step, (z - north) / step
+        i, j = math.floor(col), math.floor(row)
+        if not (0 <= j < len(heights) - 1 and 0 <= i < len(heights[j]) - 1):
+            return 0
+        u, v = col - i, row - j
+        a, b = heights[j][i:i+2]
+        c, d = heights[j+1][i:i+2]
+        if u + v <= 1:
+            return a + (b - a) * u + (c - a) * v
+        return d + (c - d) * (1 - u) + (b - d) * (1 - v)
+
+    def surface(points, color, material):
+        a, b, c = points[:3]
+        ux, uy, uz = (m - n for m, n in zip(b, a))
+        vx, vy, vz = (m - n for m, n in zip(c, a))
+        normal = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+        size = math.hypot(*normal)
+        mesh.face(points, tuple(v / size for v in normal), color, material)
+
+    for j in range(len(heights) - 1):
+        for i in range(len(heights[j]) - 1):
+            x, z = west + step * i, north + step * j
+            a, b = (x, heights[j][i], z), (x + step, heights[j][i+1], z)
+            c, d = (x, heights[j+1][i], z + step), (x + step, heights[j+1][i+1], z + step)
+            for triangle in ((a, c, b), (b, c, d)):
+                ys = [point[1] for point in triangle]
+                rock = max(ys) - min(ys) > step * .54
+                color = rng.choice(("#76766c", "#858474", "#77796d") if rock else
+                                   ("#718362", "#758565", "#788869", "#7b8869"))
+                surface(triangle, color, "tile" if rock else "grass")
+
+    for road in data["roads"]:
+        points = [(point["x"], point["z"]) for point in road["points"]]
+
+        def edge(i, lateral, offset):
+            x, z = points[i]
+            a, b = points[max(0, i - 1)], points[min(len(points) - 1, i + 1)]
+            dx, dz = b[0] - a[0], b[1] - a[1]
+            scale = lateral / math.hypot(dx, dz)
+            x, z = x + dz * scale, z - dx * scale
+            return x, elevation(x, z) + offset, z
+
+        for i in range(len(points) - 1):
+            half = road["width"] / 2
+            for left, right, color, offset in (
+                    (-half, half, "#4d5051", .28),
+                    (-half + .25, -half + .36, "#dedacd", .295),
+                    (half - .36, half - .25, "#dedacd", .295)):
+                a, b = edge(i, left, offset), edge(i + 1, left, offset)
+                c, d = edge(i + 1, right, offset), edge(i, right, offset)
+                surface((a, b, c), color, "road")
+                surface((a, c, d), color, "road")
+
+        for _ in range(120):
+            x, z = rng.uniform(-396, -175), rng.uniform(284, 712)
+            height = elevation(x, z)
+            if height < 6 or any(math.hypot(px - x, pz - z) < 11 for px, pz in points):
+                continue
+            broadleaf(mesh, x, height - .12, z, rng.uniform(.65, 1.4), rng.random() * math.tau)
 
 
 def building(mesh, data, index):
@@ -351,7 +482,7 @@ def building(mesh, data, index):
         mesh.box(x + column * w * 0.16, 0.22, z + d / 2 + 0.12, 0.14, 2.3, 0.13, roof)
     if not glass:
         mesh.box(x, 2.38, z + d / 2 + 0.49, w * 0.78, 0.22, 1.12, ("#bb5f48", "#406a69", "#c68852")[index % 3])
-        mesh.sign(x, 2.80, z + d / 2 + 0.11, min(5.2, w * 0.6), SIGNS[index % len(SIGNS)])
+        mesh.sign(x, 2.80, z + d / 2 + 0.11, min(5.2, w * 0.6), BUILDING_SIGNS[index % len(BUILDING_SIGNS)])
 
 
 def build_harbor(mesh):
@@ -435,11 +566,14 @@ def make_city():
     box = mesh.box
     rng = random.Random(332)
     west, east, north, south = (CITY["bounds"][key] for key in ("west", "east", "north", "south"))
+    city_end = CITY["coast"]["startZ"]
     middle = (west + east) / 2
-    box(middle, -0.52, 0, east - west, 0.49, south - north, "#8c8977", "tile")
-    box(222, -0.62, 0, 276, 0.23, south - north + 135, "#3986a0", "water")
+    mid_z = (north + south) / 2
+    box(middle, -0.52, mid_z, east - west, 0.49, south - north, "#8c8977", "tile")
+    box(middle, -0.018, (city_end + south) / 2, east - west, .026, south - city_end, "#889273", "grass")
+    box(222, -0.62, mid_z, 276, 0.23, south - north + 135, "#3986a0", "water")
     box(middle, -0.29, south + 33, east - west + 50, 0.21, 66, "#606b69", "grass")
-    box(west - 22, -0.26, 0, 44, 0.20, south - north, "#657665", "grass")
+    box(west - 22, -0.26, mid_z, 44, 0.20, south - north, "#657665", "grass")
     box(middle, -0.29, north - 28, east - west + 50, 0.21, 56, "#606b69", "grass")
     half = CITY["roadWidth"] / 2
     for z in CITY["streetsZ"]:
@@ -449,8 +583,8 @@ def make_city():
                 for strip in (-0.11, 0.11):
                     mesh.road_mark(x, z + strip, 2.4, 0.092, "#e9ba65")
     for x in CITY["streetsX"]:
-        box(x, -0.025, 0, half * 2, 0.030, south - north, "#4e5156", "road")
-        for z in range(north + 3, south - 2, 4):
+        box(x, -0.025, (north + city_end) / 2, half * 2, 0.030, city_end - north, "#4e5156", "road")
+        for z in range(north + 3, city_end - 2, 4):
             if all(abs(z - crossing) > 10 for crossing in CITY["streetsZ"]):
                 for strip in (-0.11, 0.11):
                     mesh.road_mark(x + strip, z, 0.092, 2.4, "#e9ba65")
@@ -471,7 +605,8 @@ def make_city():
             box(x, 4.01, z - 0.76, 0.42, 0.18, 0.52, "#ffe1a3", "lamp")
         for x in range(int(left) + 5, int(right) - 3, 11):
             if district["name"] != "Glass Quarter" or x % 2:
-                palm(mesh, x, 0.18, bottom - 4.5, rng.uniform(0.75, 1.12), rng.uniform(0, math.tau))
+                tree = broadleaf if x < 0 and (int(x) % 3) != 0 else palm
+                tree(mesh, x, 0.18, bottom - 4.5, rng.uniform(0.75, 1.12), rng.uniform(0, math.tau))
     for index, data in enumerate(CITY["buildings"]):
         building(mesh, data, index)
     build_harbor(mesh)
@@ -511,18 +646,18 @@ def make_city():
     mesh.tube((28, 1.27, 29), (28, 1.49, 29), 0.35, 1.13, "#d6bea7", sides=16)
     mesh.tube((28, 1.54, 29), (28, 2.36, 29), 0.09, 0.033, "#a4d8e2", "water", sides=8)
 
-    box(77.5, -0.05, 0, 13, 0.23, south - north, "#bda686", "tile")
+    box(77.5, -0.05, (north + city_end) / 2, 13, 0.23, city_end - north, "#bda686", "tile")
     pad = CITY["publicHelipad"]
     wall_start = north
-    for access in (*CITY["water"]["accessZ"], south + 3):
+    for access in (*CITY["water"]["accessZ"], city_end + 3):
         wall_end = access - 3
         box(83.9, -0.25, (wall_start + wall_end) / 2, 0.35, 0.65, wall_end - wall_start, "#ddcbb9")
         wall_start = access + 3
-    for z in range(north + 6, south - 5, 6):
+    for z in range(north + 6, city_end - 5, 6):
         if any(abs(z + 3 - access) < 6 for access in CITY["water"]["accessZ"]):
             continue
         box(83.75, 0.4, z, 0.15, 1.16, 0.15, "#55686e", "metal")
-        if z < south - 6:
+        if z < city_end - 6:
             box(83.75, 1.50, z + 3, 0.08, 0.08, 6.03, "#8c9da0", "metal")
             box(83.75, 1.06, z + 3, 0.055, 0.06, 6.03, "#819297", "metal")
         if z % 12 == 0 and abs(z - pad["z"]) > 8:
@@ -558,6 +693,8 @@ def make_city():
     for x in range(west - 20, 60, 24):
         for z in (north - 18, south + 17):
             box(x, -0.1, z + rng.uniform(-6, 6), rng.uniform(6, 13), rng.uniform(11, 29), 8, "#778992", "walls")
+    make_coast(mesh)
+    make_highlands(mesh)
     return mesh
 
 
@@ -882,7 +1019,8 @@ def add_character_actions(name):
     json_length = struct.unpack_from("<I", asset, 12)[0]
     scene = json.loads(asset[20:20 + json_length])
     names = {clip["name"] for clip in scene["animations"]}
-    expected = {"OpenCity_Aim", "OpenCity_RifleFire"} if name == "hero" else {"OpenCity_Talk", "OpenCity_Punch"}
+    expected = {"OpenCity_BoxJab", "OpenCity_BoxCross", "OpenCity_BoxGuard", "OpenCity_Down"}
+    expected |= {"OpenCity_Aim", "OpenCity_RifleFire", "OpenCity_Fly"} if name == "hero" else {"OpenCity_Talk", "OpenCity_Punch"}
     if expected <= names:
         return
     data = bytearray(asset[28 + json_length:])
@@ -985,7 +1123,42 @@ def add_character_actions(name):
             samplers.append({"input": time, "output": accessor(values, 4), "interpolation": "LINEAR"})
         scene["animations"].append({"name": "OpenCity_" + label, "channels": channels, "samplers": samplers})
 
+    rest_rotations = {index: rotation for (index, channel), rotation in rest.items() if channel == "rotation"}
+    torso = index_by_name["Torso"]
+    shoulder_y = world(index_by_name["UpperArm.R"])[0][1]
+
+    def bend(joint, angle, axis=(1, 0, 0)):
+        index = index_by_name[joint]
+        base = rest_rotations.get(index, nodes[index].get("rotation", (0, 0, 0, 1)))
+        return {index: multiply(base, (*scaled(axis, math.sin(angle / 2)), math.cos(angle / 2)))}
+
+    def boxing(side, extension, twist):
+        left = extension if side == "L" else 0
+        right = extension if side == "R" else 0
+        return {**rest_rotations,
+                **arm_pose("L", (0.19 - left * 0.17, shoulder_y + 0.025, 0.22 + left * 0.46), (0.8, -1, 0)),
+                **arm_pose("R", (-0.20 + right * 0.17, shoulder_y - 0.03, 0.18 + right * 0.48), (-0.8, -1, 0)),
+                torso: multiply(rest_rotations[torso], (0, math.sin(twist / 2), 0, math.cos(twist / 2)))}
+
+    guard = boxing("L", 0, -0.12)
+    clip("BoxGuard", [0, 0.36, 0.72], [guard, boxing("L", 0.05, -0.03), guard])
+    for side, label, twist in (("L", "BoxJab", 0.28), ("R", "BoxCross", -0.48)):
+        clip(label, [0, 0.12, 0.31, 0.40, 0.64], [guard, boxing(side, -0.20, -twist * 0.54),
+            boxing(side, 1, twist), boxing(side, 0.58, twist * 0.64), guard])
+    down = {**rest_rotations,
+            **arm_pose("L", (0.48, shoulder_y - 0.29, 0.10), (0.8, -0.4, 0)),
+            **arm_pose("R", (-0.34, shoulder_y - 0.43, 0.13), (-0.8, 0, 0.5)),
+            **bend("UpperLeg.L", -0.28), **bend("LowerLeg.L", 0.50),
+            **bend("UpperLeg.R", 0.12), **bend("LowerLeg.R", 0.21), **bend("Head", 0.22, (0, 0, 1))}
+    clip("Down", [0, 0.25, 0.55], [guard, down, down])
+
     if name == "hero":
+        def flight(sway):
+            return {**rest_rotations,
+                    **arm_pose("L", (0.16 + sway, shoulder_y + 0.55, 0.10), (0.6, 0, 0.7)),
+                    **arm_pose("R", (-0.23, shoulder_y + 0.11 + sway, 0.28), (-0.8, 0, 0.4)),
+                    **bend("UpperLeg.L", -0.09 - sway), **bend("LowerLeg.R", 0.24 + sway), **bend("Head", -0.20)}
+        clip("Fly", [0, 0.48, 0.96], [flight(0), flight(0.026), flight(0)])
         def aim(kick):
             return {**arm_pose("R", (-0.19, 1.27 + kick * 0.18, 0.31 - kick), (-0.68, -1, -0.15)),
                     **arm_pose("L", (-0.15, 1.30 + kick * 0.77, 0.54 - kick), (0.62, -1, -0.15))}
@@ -1060,41 +1233,99 @@ def make_speedboat():
 
 def make_helicopter():
     mesh = Mesh()
-    # A tapered cabin and tail use small rings, keeping the silhouette smooth on mobile.
-    rings = [(-1.25, .48, .48, .69), (-.80, .82, .68, .72),
-             (.42, .91, .72, .73), (1.15, .71, .60, .69), (1.62, .18, .29, .54)]
-    sides = 12
-    for (z0, rx0, ry0, cy0), (z1, rx1, ry1, cy1) in zip(rings, rings[1:]):
-        for i in range(sides):
-            a, b = (math.tau * n / sides for n in (i, i + 1))
-            points = [(math.sin(t) * rx, cy + math.cos(t) * ry, z)
-                      for t, rx, ry, cy, z in ((a, rx0, ry0, cy0, z0), (b, rx0, ry0, cy0, z0),
-                                                (b, rx1, ry1, cy1, z1), (a, rx1, ry1, cy1, z1))]
-            mid = (a + b) / 2
-            window = z0 >= .42 and math.cos(mid) > .20 and abs(math.sin(mid)) < .95
-            mesh.face(list(reversed(points)), (math.sin(mid), math.cos(mid), .18), '#274353' if window else '#d68c3f',
-                      'glass' if window else 'sports_paint')
-    # Window pillars, cabin door details, and roof cowling.
+    black, trim, glass = "#171b21", "#252a32", "#344550"
+    gold = "#cfad4e"
+    sides = 32
+
+    def closed_shell(rings, paint):
+        def point(section, i):
+            z, width, height, mid_y = rings[section]
+            theta = math.tau * (i % sides) / sides
+            return (width * math.sin(theta), mid_y + height * math.cos(theta), z)
+
+        def normal(section, i):
+            _, width, height, _ = rings[section]
+            previous = rings[max(0, section - 1)]
+            following = rings[min(len(rings) - 1, section + 1)]
+            dz, dw, dh, dy = (b - a for a, b in zip(previous, following))
+            theta = math.tau * (i % sides) / sides
+            sin, cos = math.sin(theta), math.cos(theta)
+            vector = (dz * height * sin, dz * width * cos,
+                      -dw * height * sin * sin - width * cos * (dy + dh * cos))
+            length = math.hypot(*vector)
+            return tuple(value / length for value in vector)
+
+        for section in range(len(rings) - 1):
+            for i in range(sides):
+                corners = ((section, i), (section + 1, i), (section + 1, i + 1), (section, i + 1))
+                normals = [normal(row, side) for row, side in corners]
+                color, material = paint(section, i)
+                mesh.face([point(row, side) for row, side in corners], normals[0], color, material,
+                          vertex_normals=normals)
+        mesh.face([point(0, i) for i in range(sides)], (0, 0, -1), black, "sports_paint")
+        last = len(rings) - 1
+        mesh.face([point(last, i) for i in reversed(range(sides))], (0, 0, 1), black, "sports_paint")
+
+    def cabin_paint(section, sector):
+        if section >= 1 and sector in (8, 23):
+            return gold, "sports_paint"
+        if section in (5, 7) and sector in (3, 4, 5, 6, 25, 26, 27, 28):
+            return glass, "car_window"
+        if section in (8, 9) and sector in (*range(1, 6), *range(26, 31)):
+            return glass, "car_window"
+        return (black if sector not in range(11, 21) else "#111318"), "sports_paint"
+
+    # The tail, cabin and rounded nose share a continuous, capped fuselage.
+    closed_shell([(-3.64, .075, .080, 1.00), (-3.38, .145, .140, 1.01),
+                  (-2.36, .215, .173, .94), (-1.58, .39, .29, .79),
+                  (-1.11, .68, .54, .76), (-.77, .84, .63, .76),
+                  (-.25, .88, .64, .76), (-.17, .88, .64, .76), (.47, .86, .62, .76),
+                  (.78, .80, .58, .73), (1.14, .68, .45, .64),
+                  (1.46, .46, .29, .54), (1.64, .23, .15, .48)], cabin_paint)
+    closed_shell([(-1.25, .24, .09, 1.29), (-.92, .43, .19, 1.33),
+                  (-.36, .49, .22, 1.35), (.16, .47, .20, 1.36),
+                  (.58, .28, .12, 1.36)], lambda row, side: (trim, "sports_paint"))
+    mesh.tube((0, 1.46, .11), (0, 1.75, .11), .095, .067, "#747a82", "metal", sides=14)
+
+    # Vertical stabilizer with sealed end faces and a swept tip.
+    fin = [(-3.64, .99), (-2.78, 1.02), (-3.24, 1.89), (-3.48, 1.89)]
     for side in (-1, 1):
-        x = side * .84
-        mesh.box(x, .57, -.36, .025, .62, 1.13, '#8f5b32', 'metal')
-        mesh.box(x * 1.015, .83, -.40, .035, .035, .90, '#e9c69d', 'metal')
-        mesh.box(x * 1.02, .69, -.67, .045, .045, .22, '#303d45', 'metal')
-        mesh.box(side * .49, 1.03, .86, .065, .47, .065, '#d5a25e', 'metal')
-    mesh.box(0, 1.27, -.42, .93, .22, 1.08, '#7a5b43', 'metal')
-    mesh.box(0, 1.35, .11, .19, .40, .19, '#44535e', 'metal')
-    # Tail boom, stabilizers and a visible tail rotor.
-    mesh.box(0, .81, -2.14, .31, .30, 2.38, '#bd7839', 'sports_paint')
-    mesh.box(0, .96, -3.27, .14, .68, .35, '#546977', 'metal')
-    mesh.box(0, .90, -2.74, 1.12, .07, .40, '#b9773b', 'sports_paint')
-    mesh.box(.12, 1.19, -3.24, .10, .10, .10, '#313c43', 'metal')
-    mesh.box(.18, .87, -3.28, .05, .70, .07, '#2d3940', 'metal')
-    mesh.box(.18, 1.18, -3.61, .05, .07, .72, '#2d3940', 'metal')
-    mesh.box(0, .62, 1.57, .26, .13, .04, '#e8e2c1', 'car_head')
-    for x in (-.79, .79):
-        mesh.box(x, .086, .0, .12, .11, 3.12, '#343c4a', 'metal')
-        for z in (-.75, .75):
-            mesh.box(x, .14, z, .09, .54, .09, '#6d808b', 'metal')
+        panel = [(side * .072, y, z) for z, y in fin]
+        mesh.face(panel if side == -1 else panel[::-1], (side, 0, 0), black, "sports_paint")
+    for i, (z, y) in enumerate(fin):
+        nz, ny = fin[(i + 1) % len(fin)]
+        edge = [(-.072, y, z), (.072, y, z), (.072, ny, nz), (-.072, ny, nz)]
+        length = math.hypot(ny - y, nz - z)
+        mesh.face(edge, (0, -(nz - z) / length, (ny - y) / length), gold if i == 3 else trim,
+                  "sports_paint")
+    mesh.box(0, .99, -2.99, 1.47, .075, .43, trim, "sports_paint")
+    mesh.box(.115, 1.43, -3.41, .10, .18, .18, "#65717b", "metal")
+    mesh.box(.19, 1.16, -3.45, .045, .73, .075, black, "metal")
+    mesh.box(.19, 1.49, -3.78, .045, .075, .73, black, "metal")
+    mesh.box(0, .46, 1.61, .20, .075, .045, "#dfe9e9", "car_head")
+
+    def wheel(x, z, radius, width):
+        angles = [math.tau * i / 16 for i in range(16)]
+        y = radius + .018
+        profiles = [(-.5, .81), (-.39, 1), (.39, 1), (.5, .81)]
+        rings = [[(x + offset * width, y + radius * scale * math.cos(a), z + radius * scale * math.sin(a))
+                  for a in angles] for offset, scale in profiles]
+        for left, right in zip(rings, rings[1:]):
+            for i, a in enumerate(angles):
+                j = (i + 1) % len(angles)
+                angle = a + math.pi / len(angles)
+                mesh.face([left[i], left[j], right[j], right[i]], (0, math.cos(angle), math.sin(angle)),
+                          "#191b1e", "car_rubber")
+        mesh.face(rings[0][::-1], (-1, 0, 0), "#303741", "metal")
+        mesh.face(rings[-1], (1, 0, 0), "#303741", "metal")
+
+    for side in (-1, 1):
+        mesh.box(side * .87, .69, -.51, .035, .032, .195, "#6b7077", "metal")
+        mesh.box(side * .70, .15, -.69, .095, .53, .12, "#525962", "metal")
+        wheel(side * .70, -.70, .17, .20)
+        mesh.box(side * 1.03, .39, -.56, .34, .085, .85, trim, "metal")
+    mesh.box(0, .14, 1.03, .12, .37, .11, "#626973", "metal")
+    wheel(0, 1.06, .13, .16)
     return mesh
 
 
@@ -1213,6 +1444,26 @@ def make_footsteps():
         make_audio(f"tile_step_{index}", 0.14, tile, peak=0.40 + 0.02 * index)
 
 
+def make_soft_footsteps():
+    for surface, pitch, peak in (("sand", 72, .31), ("grass", 89, .36)):
+        for index in (1, 2):
+            rng = random.Random(pitch + index)
+            envelope_noise = 0
+            filtered = 0
+
+            def step(t):
+                nonlocal envelope_noise, filtered
+                noise = rng.uniform(-1, 1)
+                filtered += (.18 if surface == "sand" else .42) * (noise - filtered)
+                envelope_noise += .007 * (abs(noise) - envelope_noise)
+                heel = .17 * math.sin(math.tau * (pitch + index * 4) * t) * math.exp(-45 * t)
+                scuff = max(0, t - .017 - index * .003)
+                grain = (filtered + (.06 if surface == "grass" else .025) * noise)
+                return min(1, t * 280) * heel + grain * envelope_noise * min(1, scuff * 105) * math.exp(-24 * scuff)
+
+            make_audio(f"{surface}_step_{index}", .19, step, peak=peak)
+
+
 def make_sounds():
     noise = random.Random(880)
     boost_rng = random.Random(412)
@@ -1228,6 +1479,7 @@ def make_sounds():
     make_audio("door_latch", 0.24, lambda t: (noise.uniform(-0.60, 0.60) + 0.36 * math.sin(math.tau * 114 * t))
                * min(1, t * 230) * math.exp(-28 * t))
     make_footsteps()
+    make_soft_footsteps()
     make_audio("horn", 0.42, lambda t: (0.32 * math.sin(math.tau * 420 * t) + 0.22 * math.sin(math.tau * 501 * t))
                * min(1, t * 60, (0.42 - t) * 25))
     make_audio("punch", 0.18, lambda t: (0.42 * math.sin(math.tau * 93 * t) + noise.uniform(-0.25, 0.25))

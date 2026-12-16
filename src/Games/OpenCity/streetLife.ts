@@ -1,7 +1,8 @@
 import supercars from './supercars.json';
 import {pedestrianPose, PEDESTRIAN_COUNT} from './pedestrians';
-import {cameraClearance, freeSpace, groundHeight, isInsideGalleria, pointClearOfVehicles, type TrafficCar, type TrafficPosition} from './simulation';
+import {cameraClearance, freeSpace, groundHeight, isInsideGalleria, pointClearOfVehicles, settleAircraft, type TrafficCar, type TrafficPosition} from './simulation';
 import {PUBLIC_HELIPAD, type VehicleId} from './campaign';
+import {BIKES} from './bikes';
 
 export type Weapon = 'fists' | 'gun';
 export type StreetAction = {id: number; kind: 'jump' | 'attack' | 'rest'; weapon: Weapon};
@@ -17,6 +18,7 @@ export const weaponInfo = {
 export function createPeople() {
   return Array.from({length: PEDESTRIAN_COUNT}, (_, index) => ({
     ...pedestrianPose(index, 0), routeTime: 0, defend: 0, windup: 0, recovery: 0, recoil: 0, moving: false, health: 1, down: 0,
+    leftPunch: index % 2 === 0, impact: {time: 0, x: 0, z: 0, lift: 0, rise: 0},
   }));
 }
 
@@ -29,6 +31,27 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
   const dx = playerX - person.x;
   const dz = playerZ - person.z;
   const distance = Math.hypot(dx, dz);
+  const impact = person.impact;
+  if (impact.time > 0) {
+    if (impact.lift === 0 && impact.rise > 0) person.yaw = Math.atan2(-impact.x, -impact.z);
+    impact.time = Math.max(0, impact.time - dt);
+    const x = person.x + impact.x * dt;
+    const z = person.z + impact.z * dt;
+    if (freeSpace(x, person.z, 0.29)) person.x = x;
+    if (freeSpace(person.x, z, 0.29)) person.z = z;
+    const drag = Math.exp(-(impact.lift > 0 ? 1.6 : 8) * dt);
+    impact.x *= drag;
+    impact.z *= drag;
+    impact.rise -= 17 * dt;
+    impact.lift = Math.max(0, impact.lift + impact.rise * dt);
+    if (impact.lift === 0 && impact.rise < 0) impact.rise = 0;
+    if (impact.lift > 0) impact.time = Math.max(impact.time, dt);
+    person.moving = false;
+    person.windup = 0;
+    person.defend = 0;
+    person.down = impact.time > 0 ? KNOCKDOWN_SECONDS : KNOCKDOWN_SECONDS - 0.3;
+    return false;
+  }
   if (person.health <= 0) {
     person.down = Math.max(0, person.down - dt);
     person.moving = false;
@@ -65,21 +88,24 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
     if (person.windup > 0) {
       const before = person.windup;
       person.windup = Math.max(0, before - dt);
-      if (person.windup === 0) person.recovery = 0.52;
+      if (person.windup === 0) person.recovery = person.leftPunch ? 0.19 : 0.37;
       return before > COUNTER_IMPACT && person.windup <= COUNTER_IMPACT && mayCounter && distance < 1.8 &&
         freeSpace((person.x + playerX) / 2, (person.z + playerZ) / 2, 0.14);
     }
     if (distance <= 1.53) {
       // Circle between strikes so opponents do not stand motionless in melee.
       const side = index % 2 ? 1 : -1;
-      const sidestep = person.recovery > 0 && distance > 0.8 ? dt * 0.8 * side / distance : 0;
+      const sidestep = person.recovery > 0 && distance > 0.8 ? dt * 1.22 * side / distance : 0;
       const sx = person.x + dz * sidestep;
       const sz = person.z - dx * sidestep;
       person.moving = sidestep !== 0 && freeSpace(sx, sz, 0.3) && pointClearOfVehicles(sx, sz, person.x, person.z, traffic, personal);
       if (person.moving) { person.x = sx; person.z = sz; }
       person.running = false;
       person.yaw = Math.atan2(dx, dz);
-      if (person.recovery === 0 && mayCounter) person.windup = COUNTER_LENGTH;
+      if (person.recovery === 0 && mayCounter) {
+        person.leftPunch = !person.leftPunch;
+        person.windup = COUNTER_LENGTH;
+      }
       return false;
     }
     targetX += dx * Math.max(0, distance - 1.22) / distance;
@@ -160,13 +186,14 @@ export function attackPeople(people: Person[], weapon: Weapon, x: number, z: num
   const candidates: number[] = [];
   for (let index = 0; index < people.length; index += 1) {
     const person = people[index];
-    if (person.child || person.health <= 0 || isInsideGalleria(person.x, person.z)) continue;
+    if (person.child || person.health <= 0 || person.impact.time > 0 || isInsideGalleria(person.x, person.z)) continue;
     const dx = person.x - x;
     const dz = person.z - z;
     const distance = Math.hypot(dx, dz);
     if (distance > range || distance < 0.01 || (fx * dx + fz * dz) / distance < info.cone) continue;
     const bodyHeight = launchY + slope * distance - groundHeight(person.x, person.z);
     if (weapon === 'gun' && (bodyHeight < 0.32 || bodyHeight > 1.91)) continue;
+    if (weapon === 'fists' && Math.abs(bodyHeight - 1.27) > 1.05) continue;
     let visible = true;
     for (let offset = 0.6; offset < distance && visible; offset += 0.6) {
       visible = freeSpace(x + dx * offset / distance, z + dz * offset / distance, 0.03);
@@ -221,6 +248,11 @@ const PARKED_CARS = [
 export const TRAFFIC_COUNT = supercars.length;
 const DRIVING_COUNT = TRAFFIC_COUNT - PARKED_CARS.length;
 export const PUBLIC_HELICOPTER_INDEX = TRAFFIC_COUNT;
+export const PUBLIC_BIKES = [
+  {vehicle: 'apexBike', x: 74, z: 251, yaw: 0.3},
+  {vehicle: 'cometBike', x: 76, z: 257, yaw: -0.2},
+] as const;
+export const TRAFFIC_ENTITY_COUNT = TRAFFIC_COUNT + 1 + PUBLIC_BIKES.length;
 
 function trafficPose(route: typeof routes[number], distance: number) {
   'worklet';
@@ -251,9 +283,15 @@ function trafficPose(route: typeof routes[number], distance: number) {
 }
 
 export function createTraffic() {
-  return Array.from({length: TRAFFIC_COUNT + 1}, (_, index): TrafficCar & {distance: number; route: number} => {
+  return Array.from({length: TRAFFIC_ENTITY_COUNT}, (_, index): TrafficCar & {distance: number; route: number} => {
     if (index === PUBLIC_HELICOPTER_INDEX) {
       return {...PUBLIC_HELIPAD, name: 'Flight Trainer', vehicle: 'helicopter', state: 'parked', speed: 0, distance: 0, route: -1};
+    }
+    if (index > PUBLIC_HELICOPTER_INDEX) {
+      const bike = PUBLIC_BIKES[index - PUBLIC_HELICOPTER_INDEX - 1];
+      const spec = BIKES[bike.vehicle];
+      return {...bike, name: spec.name, length: spec.length, topSpeed: spec.speed,
+        state: 'parked', speed: 0, distance: 0, route: -1};
     }
     const spec = supercars[index];
     const vehicle: VehicleId = spec.family === 'track' || spec.family === 'prototype' ? 'apex' : 'touring';
@@ -277,6 +315,9 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
   'worklet';
   for (let index = 0; index < traffic.length; index += 1) {
     const car = traffic[index];
+    if (index === PUBLIC_HELICOPTER_INDEX && car.state === 'parked' && (car.altitude ?? 0) > 0) {
+      car.altitude = settleAircraft(car.x, car.z, car.altitude!, dt);
+    }
     if (index === PUBLIC_HELICOPTER_INDEX && car.state === 'parked' &&
       Math.hypot(car.x - PUBLIC_HELIPAD.x, car.z - PUBLIC_HELIPAD.z) > 12) {
       const playerDistance = Math.hypot(playerX - car.x, playerZ - car.z);
@@ -285,6 +326,7 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
         car.x = PUBLIC_HELIPAD.x;
         car.z = PUBLIC_HELIPAD.z;
         car.yaw = PUBLIC_HELIPAD.yaw;
+        car.altitude = 0;
       }
     }
     if (car.state === 'claimed' || car.route < 0) continue;

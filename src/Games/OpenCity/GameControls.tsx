@@ -10,6 +10,7 @@ const STICK_TRAVEL = 35;
 
 type ControlsProps = {
   joystick: SharedValue<{x: number; y: number}>;
+  jumpGesture: ReturnType<typeof Gesture.Pan>;
   autoRun: SharedValue<boolean>;
   stopAutoRun: () => void;
   orbit: SharedValue<number>;
@@ -65,11 +66,11 @@ function DriveButton({control, value}: {control: DriveControl; value: SharedValu
   );
 }
 
-function GameControls({joystick, autoRun, stopAutoRun, orbit, pitch, throttle, brake, steerLeft, steerRight, climb, descend, walking, vehicleMode,
+function GameControls({joystick, jumpGesture, autoRun, stopAutoRun, orbit, pitch, throttle, brake, steerLeft, steerRight, climb, descend, walking, vehicleMode,
   activateNitro, nitroSeconds, nitroReady, nitro}: ControlsProps) {
   const move = useMemo(() => Gesture.Pan()
     .minDistance(0)
-    .maxPointers(1)
+    .simultaneousWithExternalGesture(jumpGesture)
     .onBegin(() => {
       if (autoRun.value) { autoRun.value = false; runOnJS(stopAutoRun)(); }
     })
@@ -80,15 +81,16 @@ function GameControls({joystick, autoRun, stopAutoRun, orbit, pitch, throttle, b
       const amount = Math.min(1, Math.max(0, (distance - 6) / (STICK_TRAVEL - 6)));
       joystick.value = distance > 0 ? {x: dx / distance * amount, y: dy / distance * amount} : {x: 0, y: 0};
     })
-    .onFinalize(() => { joystick.value = {x: 0, y: 0}; }), [joystick, autoRun, stopAutoRun]);
+    .onFinalize(() => { joystick.value = {x: 0, y: 0}; }), [joystick, jumpGesture, autoRun, stopAutoRun]);
   const look = useMemo(() => Gesture.Pan()
     .minDistance(4)
     .maxPointers(1)
+    .simultaneousWithExternalGesture(jumpGesture)
     .onChange(({changeX, changeY}) => {
       const angle = orbit.value - changeX * 0.008;
       orbit.value = Math.atan2(Math.sin(angle), Math.cos(angle));
       pitch.value = Math.max(-1.03, Math.min(0.96, pitch.value - changeY * 0.009));
-    }), [orbit, pitch]);
+    }), [orbit, pitch, jumpGesture]);
   const viewGestures = useMemo(() => Gesture.Race(look, Gesture.Tap()
     .numberOfTaps(2)
     .onEnd((_, success) => {

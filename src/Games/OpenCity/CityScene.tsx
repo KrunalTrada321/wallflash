@@ -21,7 +21,8 @@ import {
 import type {SharedValue} from 'react-native-reanimated';
 import {useRunOnJS, useSharedValue, type ISharedValue} from 'react-native-worklets-core';
 import city from './waterfront.json';
-import {BIKE_IDS, bikeTelemetry, isBike} from './bikes';
+import highlands from './highlands.json';
+import {BIKE_IDS, bikeTelemetry, isBike, type BikeId} from './bikes';
 import supercars from './supercars.json';
 import {
   cameraClearance,
@@ -55,7 +56,7 @@ import {CAMPAIGN, PUBLIC_HELIPAD, VEHICLES, type MissionId, type VehicleId} from
 import type {OwnedPickup, SavedLocation} from './progress';
 import {frameDelta, selectCrowd} from './runtime';
 import {
-  attackPeople, COUNTER_LENGTH, createPeople, createTraffic, KNOCKDOWN_SECONDS, PUBLIC_HELICOPTER_INDEX, TRAFFIC_COUNT,
+  attackPeople, COUNTER_LENGTH, createPeople, createTraffic, KNOCKDOWN_SECONDS, PUBLIC_BIKES, PUBLIC_HELICOPTER_INDEX, TRAFFIC_COUNT, TRAFFIC_ENTITY_COUNT,
   updatePerson, updateTraffic, weaponInfo, type StreetAction, type Weapon,
 } from './streetLife';
 
@@ -214,6 +215,7 @@ function interpolateAngle(from: number, to: number, amount: number) {
 
 type Actor = {entity: Entity; animator: ReturnType<FilamentInstance['createAnimator']>; idle: number; walk: number; run: number;
   walkDuration: number; runDuration: number; jump: number; jumpDuration: number; punch: number; punchDuration: number;
+  jab: number; cross: number; guard: number; down: number; fly: number;
   talk: number; aim: number; fire: number; fireDuration: number};
 
 function actor(instance: FilamentInstance, names: NameComponentManager): Actor {
@@ -226,6 +228,7 @@ function actor(instance: FilamentInstance, names: NameComponentManager): Actor {
   let talk = -1;
   let aim = -1;
   let fire = -1;
+  let jab = -1, cross = -1, guard = -1, down = -1, fly = -1;
   for (let i = 0; i < animator.getAnimationCount(); i += 1) {
     const name = animator.getAnimationName(i);
     if (name.endsWith('_Idle')) idle = i;
@@ -236,8 +239,14 @@ function actor(instance: FilamentInstance, names: NameComponentManager): Actor {
     if (name.endsWith('_Talk')) talk = i;
     if (name.endsWith('_Aim')) aim = i;
     if (name.endsWith('_RifleFire')) fire = i;
+    if (name.endsWith('_BoxJab')) jab = i;
+    if (name.endsWith('_BoxCross')) cross = i;
+    if (name.endsWith('_BoxGuard')) guard = i;
+    if (name.endsWith('_Down')) down = i;
+    if (name.endsWith('_Fly')) fly = i;
   }
   return {entity: instance.getRoot(), animator, idle, walk, run, jump: jumpClip, punch, talk, aim, fire,
+    jab, cross, guard, down, fly,
     fireDuration: fire >= 0 ? animator.getAnimationDuration(fire) : 0,
     jumpDuration: jumpClip >= 0 ? animator.getAnimationDuration(jumpClip) : 0,
     punchDuration: punch >= 0 ? animator.getAnimationDuration(punch) : 0,
@@ -293,16 +302,19 @@ function createDrawState(world: World) {
     crowdCandidates: Array<number>(PEDESTRIANS_PER_MODEL * 2).fill(-1),
     crowdDistances: Array<number>(PEDESTRIANS_PER_MODEL * 2).fill(Infinity),
     peopleUpdatedAt: Array<number>(PEDESTRIAN_COUNT).fill(0),
-    trafficVisible: Array<boolean>(TRAFFIC_COUNT + 1).fill(true),
-    trafficRenderX: Array<number>(TRAFFIC_COUNT + 1).fill(NaN),
-    trafficRenderZ: Array<number>(TRAFFIC_COUNT + 1).fill(NaN),
-    trafficRenderYaw: Array<number>(TRAFFIC_COUNT + 1).fill(NaN),
+    trafficVisible: Array<boolean>(TRAFFIC_ENTITY_COUNT).fill(true),
+    trafficRenderX: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
+    trafficRenderZ: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
+    trafficRenderYaw: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
+    trainerAltitude: -1,
     trafficTime: 0,
     door: -1,
     parkedBackup: null as World['trafficReturn'],
     handledAction: 0,
     handledTrigger: 0,
     punchTime: 0,
+    leftPunch: false,
+    boxingTime: 0,
     jumpTime: 0,
     jumpHeld: false,
     jumpHoldTime: 0,
@@ -451,13 +463,16 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
   }, [fleetAsset, transformManager]);
   const vehicleEntities = useMemo(() => {
     if (!bikeParts || !carEntity || !fleetRigs || !scooterEntity || !pickupEntity || !boatEntity || !helicopterEntity) return undefined;
-    return {superbike: bikeParts[0].body!, naked: bikeParts[1].body!, scooter: bikeParts[2].body!, cruiser: bikeParts[3].body!, ferrari: carEntity, touring: fleetRigs.touring.entity,
+    const bikeEntities = Object.fromEntries(bikeParts.map(part => [part.id, part.body!])) as Record<BikeId, Entity>;
+    return {...bikeEntities, ferrari: carEntity, touring: fleetRigs.touring.entity,
       pickup: pickupEntity, apex: fleetRigs.apex.entity, boat: boatEntity, helicopter: helicopterEntity};
   }, [bikeParts, boatEntity, carEntity, fleetRigs, helicopterEntity, pickupEntity, scooterEntity]);
   const trafficEntities = useMemo(() => {
-    if (!fleetRigs || !helicopterParts) return undefined;
-    return [...fleetRigs.traffic.map(rig => rig.entity), helicopterParts.trainer];
-  }, [fleetRigs, helicopterParts]);
+    if (!fleetRigs || !helicopterParts || !bikeAsset) return undefined;
+    const parkedBikes = PUBLIC_BIKES.map(bike => bikeAsset.getFirstEntityByName('public_' + bike.vehicle));
+    if (parkedBikes.some(entity => !entity)) return undefined;
+    return [...fleetRigs.traffic.map(rig => rig.entity), helicopterParts.trainer, ...parkedBikes as Entity[]];
+  }, [bikeAsset, fleetRigs, helicopterParts]);
   const assetsLoaded = [bikeAsset, cityAsset, carAsset, courierAsset, runnerAsset, heroAsset, markerEntity,
     fleetAsset, flameAsset, gunEntity, traceEntity, flashEntity, rippleEntity, ringEntity,
     scooterEntity, pickupEntity, boatEntity, helicopterAsset, rotorAsset].filter(Boolean).length;
@@ -572,6 +587,7 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
     previous.knockdownTime = Math.max(0, previous.knockdownTime - dt);
     previous.aimKick = Math.max(0, previous.aimKick - dt);
     previous.punchTime = Math.max(0, previous.punchTime - dt);
+    previous.boxingTime = Math.max(0, previous.boxingTime - dt);
     previous.jumpTime = Math.max(0, previous.jumpTime - dt);
     previous.pulseTime = Math.max(0, previous.pulseTime - dt);
     previous.rippleTime = Math.max(0, previous.rippleTime - dt);
@@ -694,6 +710,10 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
       world.heroYaw = strike.yaw;
       previous.attackCooldown = weaponInfo[weapon].cooldown;
       previous.punchTime = fists ? 0.38 : 0;
+      if (fists) {
+        previous.leftPunch = !previous.leftPunch;
+        previous.boxingTime = 2.2;
+      }
       if (strike.hit) previous.hitTime = 0.24;
       if (strike.downed) previous.knockdownTime = 0.36;
       previous.streetSound = fists ? strike.hit ? 'punch' : 'swing' : 'gun';
@@ -737,13 +757,18 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
     const carYaw = interpolateAngle(previous.carYaw, world.carYaw, alpha);
     const hero = characterSet.hero;
     const heroFloor = groundHeight(heroX, heroZ) + world.lift;
+    const flying = world.walking && !world.swimming && world.lift > 0.45 && previous.jumpHoldTime > 0.22;
     const vehicleMode = VEHICLES[world.vehicle].mode;
     const altitude = previous.altitude + (world.altitude - previous.altitude) * alpha;
     const carFloor = vehicleMode === 'boat' ? city.water.surface + 0.13 + Math.sin(previous.time * 3.4) * 0.05 :
       vehicleMode === 'air' ? Math.max(0.18, groundHeight(carX, carZ)) + altitude : groundHeight(carX, carZ);
+    const terrainPitch = vehicleMode === 'road' && carZ >= highlands.north && carFloor > 0
+      ? Math.atan2(groundHeight(carX - Math.sin(carYaw) * 1.5, carZ - Math.cos(carYaw) * 1.5) -
+        groundHeight(carX + Math.sin(carYaw) * 1.5, carZ + Math.cos(carYaw) * 1.5), 3)
+      : 0;
     const focusX = world.walking ? heroX : carX;
     const focusZ = world.walking ? heroZ : carZ;
-    const insideMall = world.walking && isInsideGalleria(world.heroX, world.heroZ);
+    const insideMall = world.walking && world.lift < 4 && isInsideGalleria(world.heroX, world.heroZ);
     const drawnWeapon = world.walking && !world.swimming && !insideMall ? weapon : 'fists';
     const bodyYaw = drawnWeapon === 'gun' ? world.walkingYaw + orbitAngle : heroYaw;
     const roll = !world.walking && isBike(world.vehicle) ? bikeTelemetry(world.vehicle, world.speed, world.steering).lean : !world.walking && vehicleMode === 'road' ? world.steering * Math.min(0.045, Math.abs(world.speed) * 0.002) : 0;
@@ -776,6 +801,8 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
         if (world.swimming) {
           setTiltedPose(transformManager, hero.entity, heroX, heroFloor + 0.46 + Math.sin(previous.time * 4) * 0.07,
             heroZ, heroYaw, 0.86);
+        } else if (flying) {
+          setTiltedPose(transformManager, hero.entity, heroX, heroFloor + 0.28, heroZ, heroYaw, 1.28, previous.heroLean * 0.28);
         } else if (world.walking && sprintBlend > 0) {
           setTiltedPose(transformManager, hero.entity, heroX, heroFloor, heroZ, bodyYaw, sprintBlend * 0.14, previous.heroLean);
         } else {
@@ -791,12 +818,12 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
           previous.visibleBikeRider = ridingBike;
         }
         const rider = bikeParts.find(part => part.id === ridingBike);
-        if (rider) setTiltedPose(transformManager, rider.rider!, carX, carFloor, carZ, carYaw, 0, roll);
+        if (rider) setTiltedPose(transformManager, rider.rider!, carX, carFloor, carZ, carYaw, terrainPitch, roll);
       }
       if (!previous.carPlaced || previous.renderedCarX !== carX || previous.renderedCarZ !== carZ ||
         previous.renderedCarYaw !== carYaw || previous.renderedAltitude !== carFloor || previous.renderedRoll !== roll) {
         const carEntity = world.trafficSeat >= 0 ? trafficEntities[world.trafficSeat] : vehicleEntities[world.vehicle];
-        if (roll) setTiltedPose(transformManager, carEntity, carX, carFloor + 0.022, carZ, carYaw, 0, roll);
+        if (roll || terrainPitch) setTiltedPose(transformManager, carEntity, carX, carFloor + 0.022, carZ, carYaw, terrainPitch, roll);
         else setPose(transformManager, carEntity, carX, carFloor + 0.012, carZ, carYaw);
         previous.carPlaced = true;
         previous.renderedCarX = carX;
@@ -855,13 +882,15 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
         if (backup) {
           const seatModel = vehicleEntities[world.vehicle];
           if (world.vehicle !== backup.vehicle) transformManager.setEntityPosition(seatModel, [0, -120, 0], false);
-          const height = VEHICLES[backup.vehicle].mode === 'boat' ? city.water.surface + 0.13 : groundHeight(backup.x, backup.z);
+          const ground = groundHeight(backup.x, backup.z);
+          const height = VEHICLES[backup.vehicle].mode === 'boat' ? city.water.surface + 0.13 :
+            backup.vehicle === 'helicopter' ? Math.max(0.18, ground) + (backup.altitude ?? 0) : ground;
           setPose(transformManager, vehicleEntities[backup.vehicle], backup.x, height, backup.z, backup.yaw);
         }
         previous.parkedBackup = backup;
       }
-      const flying = vehicleMode === 'air' && !world.walking;
-      if (flying) previous.rotorAngle = (previous.rotorAngle + 24 * dt) % (Math.PI * 2);
+      const flyingHelicopter = vehicleMode === 'air' && !world.walking;
+      if (flyingHelicopter) previous.rotorAngle = (previous.rotorAngle + 24 * dt) % (Math.PI * 2);
       if (world.trafficSeat === PUBLIC_HELICOPTER_INDEX) {
         setPose(transformManager, helicopterParts.trainerRotor, carX + Math.sin(carYaw) * 0.11, carFloor + 1.75,
           carZ + Math.cos(carYaw) * 0.11, carYaw + previous.rotorAngle);
@@ -870,7 +899,8 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
         setPose(transformManager, helicopterParts.mainRotor, carX + Math.sin(carYaw) * 0.11, carFloor + 1.75,
           carZ + Math.cos(carYaw) * 0.11, carYaw + previous.rotorAngle);
       } else if (backup?.vehicle === 'helicopter') {
-        setPose(transformManager, helicopterParts.mainRotor, backup.x + Math.sin(backup.yaw) * 0.11, groundHeight(backup.x, backup.z) + 1.75,
+        const height = Math.max(0.18, groundHeight(backup.x, backup.z)) + (backup.altitude ?? 0);
+        setPose(transformManager, helicopterParts.mainRotor, backup.x + Math.sin(backup.yaw) * 0.11, height + 1.75,
           backup.z + Math.cos(backup.yaw) * 0.11, backup.yaw);
       } else transformManager.setEntityPosition(helicopterParts.mainRotor, [0, -120, 0], false);
       for (let index = 0; index < trafficEntities.length; index += 1) {
@@ -886,14 +916,19 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
           const advance = movingCar.speed * previous.trafficTime;
           const x = movingCar.x + Math.sin(movingCar.yaw) * advance;
           const z = movingCar.z + Math.cos(movingCar.yaw) * advance;
+          const trainer = index === PUBLIC_HELICOPTER_INDEX;
+          const height = movingCar.altitude ?? 0;
           const changed = !previous.trafficVisible[index] || previous.trafficRenderX[index] !== x ||
-            previous.trafficRenderZ[index] !== z || previous.trafficRenderYaw[index] !== movingCar.yaw;
-          const floor = changed || index === PUBLIC_HELICOPTER_INDEX ? groundHeight(x, z) : 0;
+            previous.trafficRenderZ[index] !== z || previous.trafficRenderYaw[index] !== movingCar.yaw ||
+            trainer && previous.trainerAltitude !== height;
+          const ground = changed || trainer ? groundHeight(x, z) : 0;
+          const floor = trainer ? Math.max(0.18, ground) + height : ground;
           if (changed) {
             setPose(transformManager, entity, x, floor, z, movingCar.yaw);
             previous.trafficRenderX[index] = x;
             previous.trafficRenderZ[index] = z;
             previous.trafficRenderYaw[index] = movingCar.yaw;
+            if (trainer) previous.trainerAltitude = height;
           }
           if (index < TRAFFIC_COUNT && movingCar.speed > 0.3 && !insideMall &&
             Math.abs(movingCar.x - focusX) < 30 && Math.abs(movingCar.z - focusZ) < 30) {
@@ -970,10 +1005,12 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
 
     if (world.walking) {
       const moving = world.heroPace > 0.10;
-      const jumping = !world.swimming && world.lift > 0 && hero.jump >= 0;
-      const punching = previous.punchTime > 0 && hero.punch >= 0;
-      const clip = jumping ? hero.jump : punching ? hero.punch : world.swimming && moving ? hero.run :
-        !moving ? hero.idle : sprintBlend > 0 ? hero.run : hero.walk;
+      const jumping = !flying && !world.swimming && world.lift > 0 && world.verticalSpeed !== 0 && hero.jump >= 0;
+      const strikeClip = (previous.leftPunch ? hero.jab : hero.cross) >= 0 ? (previous.leftPunch ? hero.jab : hero.cross) : hero.punch;
+      const punching = previous.punchTime > 0 && strikeClip >= 0 && !flying;
+      const guarded = equippedWeapon.value === 'fists' && previous.boxingTime > 0 && hero.guard >= 0;
+      const clip = flying && hero.fly >= 0 ? hero.fly : jumping ? hero.jump : punching ? strikeClip : world.swimming && moving ? hero.run :
+        !moving ? guarded ? hero.guard : hero.idle : sprintBlend > 0 ? hero.run : hero.walk;
       if (clip !== previous.heroClip) {
         previous.previousClip = previous.heroClip;
         previous.previousClipTime = previous.heroClipTime;
@@ -982,8 +1019,12 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
         previous.heroBlend = previous.previousClip < 0 || (clip === hero.run && previous.previousClip === hero.walk) ||
           (clip === hero.walk && previous.previousClip === hero.run) ? 1 : 0;
       }
-      if (jumping) previous.heroClipTime = Math.min(hero.jumpDuration * 0.99, (1 - previous.jumpTime) * hero.jumpDuration);
-      else if (punching) previous.heroClipTime = Math.min(hero.punchDuration * 0.99, (1 - previous.punchTime / 0.38) * hero.punchDuration);
+      if (flying) previous.heroClipTime += dt;
+      else if (jumping) previous.heroClipTime = Math.min(hero.jumpDuration * 0.99, (1 - previous.jumpTime) * hero.jumpDuration);
+      else if (punching) {
+        const duration = strikeClip === hero.punch ? hero.punchDuration : COUNTER_LENGTH;
+        previous.heroClipTime = Math.min(duration * 0.99, (1 - previous.punchTime / 0.38) * duration);
+      }
       else if (world.swimming) previous.heroClipTime += dt * 0.85;
       else if (moving) previous.heroClipTime = world.gait * 0.5 * (clip === hero.run ? hero.runDuration : hero.walkDuration);
       else previous.heroClipTime += dt;
@@ -992,7 +1033,7 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
         previous.heroBlend = Math.min(1, previous.heroBlend + dt / 0.18);
         previous.previousClipTime += dt;
         hero.animator.applyCrossFade(previous.previousClip, previous.previousClipTime, previous.heroBlend);
-      } else if (!world.swimming && !punching && !jumping && sprintBlend > 0 && sprintBlend < 1) {
+      } else if (!world.swimming && !punching && !jumping && !flying && sprintBlend > 0 && sprintBlend < 1) {
         hero.animator.applyCrossFade(hero.walk, world.gait * 0.5 * hero.walkDuration, sprintBlend);
       }
       if (drawnWeapon === 'gun' && hero.aim >= 0) {
@@ -1072,6 +1113,12 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
             transformManager.setEntityPosition(person.entity, [pose.x, floor, pose.z], true);
             continue;
           }
+          if (pose.impact.time > 0) {
+            const turn = Math.min(1, (1.25 - pose.impact.time) * 2.8);
+            setTiltedPose(transformManager, person.entity, pose.x, floor + pose.impact.lift + turn * 0.14,
+              pose.z, pose.yaw, -turn * 1.56, Math.sin(pose.impact.time * 6) * 0.54 * turn);
+            continue;
+          }
           if (pose.health <= 0) {
             const fall = Math.min(1, (KNOCKDOWN_SECONDS - pose.down) / 0.24);
             setTiltedPose(transformManager, person.entity, pose.x, floor + 0.14 * fall, pose.z, pose.yaw,
@@ -1090,9 +1137,14 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
         const person = characterSet.people[slot];
         const pose = people[index];
         const talking = !pose.moving && !pose.defend && !pose.recoil && pose.speaker && person.talk >= 0;
-        const clip = talking ? person.talk : !pose.moving ? pose.defend > 0 && person.aim >= 0 ? person.aim : person.idle : pose.running ? person.run : person.walk;
-        if (pose.windup > 0 && person.punch >= 0) {
-          animate(person, person.punch, (1 - pose.windup / COUNTER_LENGTH) * person.punchDuration);
+        const strike = pose.leftPunch ? person.jab : person.cross;
+        const clip = talking ? person.talk : !pose.moving ? pose.defend > 0 && person.guard >= 0 ? person.guard : person.idle : pose.running ? person.run : person.walk;
+        if ((pose.impact.time > 0 || pose.health <= 0) && person.down >= 0) {
+          animate(person, person.down, pose.impact.time > 0 ? Math.min(0.54, (1.25 - pose.impact.time) * 1.6) :
+            Math.min(0.54, KNOCKDOWN_SECONDS - pose.down));
+        } else if (pose.windup > 0 && (strike >= 0 || person.punch >= 0)) {
+          animate(person, strike >= 0 ? strike : person.punch,
+            (1 - pose.windup / COUNTER_LENGTH) * (strike >= 0 ? COUNTER_LENGTH : person.punchDuration));
         } else animate(person, clip, pose.health <= 0 ? 0.3 : previous.time * (pose.running ? 0.95 : pose.moving ? 0.78 : 1) + 0.27 * index);
       }
     }
@@ -1190,7 +1242,7 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
         objectiveAction: Boolean(objective && objective.kind === 'interact' && canAdvanceJob(world)),
         nearbyMission: previous.nearbyMission,
         vehicle: world.vehicle,
-        altitude: world.altitude,
+        altitude: world.walking ? !world.swimming && world.verticalSpeed === 0 ? world.lift : 0 : world.altitude,
         dispatchSerial: previous.dispatchSerial,
         dispatchSucceeded: previous.dispatchSucceeded,
         carYaw: world.carYaw,

@@ -129,10 +129,7 @@ function RifleTrigger({trigger, orbit, pitch, tap}: {trigger: SharedValue<{held:
   );
 }
 
-function JumpButton({climb}: {climb: SharedValue<number>}) {
-  const gesture = useMemo(() => Gesture.Pan().minDistance(0).shouldCancelWhenOutside(false)
-    .onBegin(() => {climb.value = 1;})
-    .onFinalize(() => {climb.value = 0;}), [climb]);
+function JumpButton({gesture}: {gesture: ReturnType<typeof Gesture.Pan>}) {
   return <GestureDetector gesture={gesture}><Animated.View accessible accessibilityRole="button"
     accessibilityLabel="Jump. Hold to fly with the jetpack" style={[styles.iconButton, styles.captionButton, styles.jumpButton]}>
     <Ionicons name="arrow-up-outline" size={22} color={WHITE} /><Text style={styles.buttonCaption}>Jump</Text>
@@ -204,6 +201,9 @@ export default function OpenCityGame() {
   const steerLeft = useUIValue(0);
   const steerRight = useUIValue(0);
   const climb = useUIValue(0);
+  const jumpGesture = useMemo(() => Gesture.Pan().minDistance(0).shouldCancelWhenOutside(false)
+    .onBegin(() => {climb.value = 1;})
+    .onFinalize(() => {climb.value = 0;}), [climb]);
   const nitroRequest = useUIValue(0);
   const activateNitro = useCallback(() => {nitroRequest.value += 1;}, [nitroRequest]);
   const descend = useUIValue(0);
@@ -249,7 +249,7 @@ export default function OpenCityGame() {
       snapshot.missionId !== null && CAMPAIGN[snapshot.missionId].loaner === snapshot.vehicle;
     try {
       saveLocation({x: snapshot.x, z: snapshot.z, yaw: snapshot.yaw, walking: !drivingOwned && !drivingLoaner,
-        vehicle: snapshot.vehicle, altitude: drivingOwned || drivingLoaner ? snapshot.altitude : 0});
+        vehicle: snapshot.vehicle, altitude: snapshot.walking || drivingOwned || drivingLoaner ? snapshot.altitude : 0});
       lastLocationSave.current = Date.now();
     } catch { setSaveError(true); }
   }, [loaded.readable]);
@@ -552,6 +552,8 @@ export default function OpenCityGame() {
     paused: !introDone || overlay !== null || !active || !focused,
     muted: progress.muted,
     indoors: hud?.insideMall === true,
+    x: hud?.x ?? 0,
+    z: hud?.z ?? 0,
   }, cue);
 
   const steering = hud?.walking === false;
@@ -636,7 +638,7 @@ export default function OpenCityGame() {
       {showHud && (
         <>
           {hud.hurt && <View pointerEvents="none" style={styles.damageEdge} />}
-          <GameControls joystick={joystick} autoRun={autoRun} stopAutoRun={stopAutoRun} orbit={orbit} pitch={pitch} throttle={gas}
+          <GameControls joystick={joystick} jumpGesture={jumpGesture} autoRun={autoRun} stopAutoRun={stopAutoRun} orbit={orbit} pitch={pitch} throttle={gas}
             brake={brake} steerLeft={steerLeft} steerRight={steerRight} climb={climb} activateNitro={activateNitro}
             nitroSeconds={hud.nitroSeconds} nitro={hud.nitro} nitroReady={hud.nitro === 1 && hud.nitroSeconds === 0 && !hud.exitRequested}
             descend={descend} vehicleMode={currentVehicle.mode} walking={hud.walking} />
@@ -681,7 +683,7 @@ export default function OpenCityGame() {
                 caption={hud.exitRequested ? 'Cancel' : 'Exit'} onPress={enterOrExit} />}
               {(hud.exitRequested || hud.exitBlocked) && (
                 <Text style={styles.instrumentText}>{hud.exitRequested ? 'Stopping…' :
-                  currentVehicle.mode === 'air' ? 'Land on a marked H pad to exit' : 'Move to a clear spot to exit'}</Text>
+                  'Move to a clear spot to exit'}</Text>
               )}
             </View>
             <View style={styles.mapControls} pointerEvents="box-none">
@@ -747,7 +749,7 @@ export default function OpenCityGame() {
                   label={running ? 'Stop continuous run' : 'Start continuous run'} onPress={toggleRun} marked={running} />
               </View>
               <View style={styles.streetControls} pointerEvents="box-none">
-                <JumpButton climb={climb} />
+                <JumpButton gesture={jumpGesture} />
                 <View style={styles.streetAction} pointerEvents="box-none">
                   {!inside && (weapon === 'gun' ? <RifleTrigger trigger={trigger} orbit={orbit} pitch={pitch} tap={() => sendStreetAction('attack')} /> :
                     <HudButton icon={WEAPON_ICON.fists} label="Punch" caption="Punch" onPress={() => sendStreetAction('attack')} marked primary />)}

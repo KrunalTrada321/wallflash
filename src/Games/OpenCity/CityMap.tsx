@@ -6,6 +6,7 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import Svg, {Circle, G, Line, Path, Polyline, Rect, Text as MapText} from 'react-native-svg';
 import type {GameHud} from './CityScene';
 import city from './waterfront.json';
+import highlands from './highlands.json';
 import {LANDMARKS, type Waypoint, type WorldPoint} from './navigation';
 import {AIR_PADS, CAMPAIGN, DEPOT, ISLAND, PUBLIC_HELIPAD, type MissionId} from './campaign';
 
@@ -19,13 +20,18 @@ export type MapViewport = {scale: number; x: number; y: number};
 type MissionMarker = Waypoint & {id: MissionId; locked: boolean; completed: boolean; reward: number; record?: number; medal: boolean};
 const roadEnd = 75;
 const roads = [
-  ...city.streetsX.map(x => `M ${x} ${north} V ${south}`),
+  ...city.streetsX.map(x => `M ${x} ${north} V ${city.coast.startZ}`),
   ...city.streetsZ.map(z => `M ${west} ${z} H ${roadEnd}`),
+  city.coast.road.map(({x, z}, index) => `${index ? 'L' : 'M'} ${x} ${z}`).join(' '),
 ].join(' ');
 const footprints = (style: string) => city.buildings.filter(building => building.style === style)
   .map(({x, z, width, depth}) => `M ${x - width / 2} ${z - depth / 2} h ${width} v ${depth} h ${-width} Z`).join(' ');
 const glassBlocks = footprints('glass');
 const masonryBlocks = footprints('deco');
+const relief = [4, 12, 24, 36].map((minimum, band, levels) => highlands.heights.slice(0, -1).flatMap((row, j) =>
+  row.slice(0, -1).flatMap((height, i) => height >= minimum && height < (levels[band + 1] ?? Infinity)
+    ? [`M ${highlands.west + i * highlands.step} ${highlands.north + j * highlands.step} h ${highlands.step} v ${highlands.step} h ${-highlands.step} Z`] : []),
+).join(' '));
 const VEHICLE_PLACES: Waypoint[] = [
   PUBLIC_HELIPAD,
   {...DEPOT, id: 'depot', name: 'West Depot', icon: 'car-sport-outline'},
@@ -38,6 +44,7 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
   return (
     <>
       <Rect x={west} y={north} width={east - west} height={south - north} fill="#233c3b" />
+      {relief.map((path, i) => <Path key={i} d={path} fill="#78926a" fillOpacity={0.18 + i * 0.15} />)}
       {city.districts.map(district => (
         <Rect key={district.name} x={district.minX} y={district.minZ}
           width={district.maxX - district.minX} height={district.maxZ - district.minZ} rx={2} fill="#2e4746" />
@@ -49,7 +56,9 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
             stroke="#7c9d74" strokeWidth={0.8} />
         </G>
       ))}
-      <Rect x={71} y={north} width={east - 71} height={south - north} fill="#576057" />
+      <Rect x={71} y={north} width={east - 71} height={city.coast.startZ - north} fill="#576057" />
+      <Rect x={city.coast.beach.west} y={city.coast.beach.north} width={city.coast.beach.east - city.coast.beach.west}
+        height={city.coast.beach.south - city.coast.beach.north} fill="#978563" />
       <Rect x={ISLAND.west} y={ISLAND.north} width={ISLAND.east - ISLAND.west}
         height={ISLAND.south - ISLAND.north} rx={3} fill="#3a624c" stroke="#92a891" strokeWidth={1} />
       {AIR_PADS.map(({x, z}) => <Rect key={x} x={x - 2.5} y={z - 2.5} width={5} height={5}
@@ -60,6 +69,10 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
       <Path d={roads} fill="none" stroke="#152b2e" strokeWidth={city.roadWidth + 2} />
       <Path d={roads} fill="none" stroke="#647673" strokeWidth={city.roadWidth} />
       <Path d={roads} fill="none" stroke="#bbaf8b" strokeOpacity={0.55} strokeWidth={0.65} strokeDasharray="2 3" />
+      {highlands.roads.map(road => (
+        <Polyline key={road.id} points={road.points.map(({x, z}) => `${x},${z}`).join(' ')}
+          fill="none" stroke="#8d927d" strokeWidth={road.width} strokeLinejoin="round" />
+      ))}
       <Path d={glassBlocks} fill="#45646b" stroke="#203637" strokeWidth={0.65} />
       <Path d={masonryBlocks} fill="#52645c" stroke="#203637" strokeWidth={0.65} />
       <Rect x={city.harbor.mall.west} y={city.harbor.mall.north} width={MALL_WIDTH}

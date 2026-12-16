@@ -1,9 +1,44 @@
 jest.mock('react-native-mmkv', () => ({MMKV: jest.fn()}));
 
-import {createWorld, restoreLocation, stepWorld, pointClearOfVehicles, startDelivery} from '../../src/Games/OpenCity/simulation';
+import {createWorld, freeSpace, groundHeight, jump, restoreLocation, startCampaign, stepWorld, pointClearOfVehicles, startDelivery, toggleVehicle} from '../../src/Games/OpenCity/simulation';
 import {buyEngineUpgrade, creditRewardedAd, decodeLocation, decodeProgress, initialProgress} from '../../src/Games/OpenCity/progress';
+import {createPeople, updatePerson} from '../../src/Games/OpenCity/streetLife';
+import {findStreetRoute, LANDMARKS} from '../../src/Games/OpenCity/navigation';
+import highlands from '../../src/Games/OpenCity/highlands.json';
+import {CAMPAIGN} from '../../src/Games/OpenCity/campaign';
+import city from '../../src/Games/OpenCity/waterfront.json';
 
 const location = {x: -24, z: 57.8, yaw: 0, walking: true, vehicle: 'ferrari', altitude: 0};
+
+test('the highlands use the rendered terrain triangles and connect to the city GPS', () => {
+  const i = 6;
+  const j = 12;
+  const x = highlands.west + (i + 0.25) * highlands.step;
+  const z = highlands.north + (j + 0.25) * highlands.step;
+  const [a, b] = highlands.heights[j].slice(i, i + 2);
+  const c = highlands.heights[j + 1][i];
+  expect(groundHeight(x, z)).toBeCloseTo(a * 0.5 + (b + c) * 0.25);
+  expect(groundHeight(x, z)).toBeGreaterThan(25);
+  const destination = LANDMARKS.find(place => place.id === 'pine-pass');
+  const route = findStreetRoute({x: -384, z: 165}, destination, false, false);
+  expect(route.length).toBeGreaterThan(10);
+  expect(route.at(-1)).toEqual(destination);
+});
+
+test('Highland Run launches its loaner and completes through the normal simulation', () => {
+  const world = createWorld();
+  const race = CAMPAIGN['highland-run'];
+  startCampaign(world, 'highland-run', 1, 0, race.seconds);
+  expect(world.vehicle).toBe(race.loaner);
+  expect(world.walking).toBe(false);
+  for (const objective of race.objectives) {
+    expect(freeSpace(objective.x, objective.z, 2)).toBe(true);
+    world.carX = objective.x;
+    world.carZ = objective.z;
+    stepWorld(world, 0, 0, 0, 0, 0, 0);
+  }
+  expect(world.mission).toBe('delivered');
+});
 
 test.each([stepWorld, restoreLocation, startDelivery])('%p captures initialized render worklet dependencies', worklet => {
   const pending = [worklet];
@@ -81,4 +116,68 @@ test('a driven car stops before a pedestrian', () => {
   for (let i = 0; i < 120; i += 1) stepWorld(world, 0, 0, 1, 0, 0, 0, false, 0, false, [], false, people);
   expect(world.carZ).toBeLessThan(59.4);
   expect(world.carZ).toBeGreaterThan(57.8);
+});
+
+test('a fast-moving car knocks an adult pedestrian aside and continues moving', () => {
+  const world = createWorld();
+  Object.assign(world, {walking: false, carX: -24, carZ: 57.8, carYaw: 0, speed: 14});
+  const pedestrian = createPeople()[0];
+  Object.assign(pedestrian, {x: -24, z: 62.4});
+  for (let i = 0; i < 16; i += 1) {
+    stepWorld(world, 0, 0, 1, 0, 0, 0, false, 0, false, [], false, [pedestrian]);
+    updatePerson(pedestrian, 0, 1 / 60, world.carX, world.carZ, false, i / 60);
+  }
+  expect(world.carZ).toBeGreaterThan(61);
+  expect(pedestrian.impact.lift).toBeGreaterThan(0);
+  expect(pedestrian.z).toBeGreaterThan(62.4);
+});
+
+test('holding lift allows forward and strafe input together', () => {
+  const world = createWorld();
+  Object.assign(world, {heroX: -30, heroZ: 55, walkingYaw: 0});
+  expect(jump(world)).toBe(true);
+  for (let i = 0; i < 60; i += 1) stepWorld(world, 0.65, 0.75, 0, 0, 0, 0, false, 0, true);
+  expect(world.heroX).toBeLessThan(-33);
+  expect(world.heroZ).toBeGreaterThan(59);
+  expect(world.lift).toBeGreaterThan(3);
+});
+
+test('landing on a rooftop supports standing, jumping, and reopening the save', () => {
+  const {x, z, height} = city.buildings[0];
+  const world = createWorld();
+  const rooftop = height + 0.33 - groundHeight(x, z);
+  Object.assign(world, {heroX: x, heroZ: z, lift: rooftop + 4});
+  for (let i = 0; i < 120; i += 1) stepWorld(world, 0, 0, 0, 0, 0, 0);
+  expect(world.lift).toBeCloseTo(rooftop);
+  expect(world.verticalSpeed).toBe(0);
+  expect(jump(world)).toBe(true);
+  const saved = decodeLocation(JSON.stringify({...location, x, z, altitude: rooftop}));
+  const reloaded = createWorld();
+  expect(restoreLocation(reloaded, saved, true)).toBe(true);
+  expect(reloaded.lift).toBeCloseTo(rooftop);
+});
+
+test('the coastal road connects to the existing city map and accepts saved locations', () => {
+  const point = city.coast.road[25];
+  const route = findStreetRoute({x: 64, z: 165}, {...point, id: 'test-coast', name: 'Coast', icon: 'flag-outline'}, false, false);
+  expect(route.some(({z}) => z > city.coast.startZ)).toBe(true);
+  expect(route[route.length - 1]).toMatchObject(point);
+  expect(decodeLocation(JSON.stringify({...location, ...point}))).toMatchObject(point);
+});
+
+test.each([0, 28])('a helicopter can be exited immediately at %p metres off the helipad', altitude => {
+  const world = createWorld();
+  Object.assign(world, {vehicle: 'helicopter', walking: false, carX: -24, carZ: 55, carYaw: 0, altitude, speed: 13});
+  toggleVehicle(world);
+  expect(world.walking).toBe(true);
+  expect(world.exitBlocked).toBe(false);
+  expect(world.heroX).not.toBe(world.carX);
+  expect(world.lift).toBeGreaterThanOrEqual(altitude);
+  if (altitude) {
+    expect(world.verticalSpeed).toBeLessThan(0);
+    const exitHeight = world.lift;
+    stepWorld(world, 0, 0, 0, 0, 0, 0);
+    expect(world.lift).toBeLessThan(exitHeight);
+    expect(world.altitude).toBeLessThan(altitude);
+  }
 });

@@ -3,6 +3,8 @@ import {AudioContext, decodeAudioData, type AudioBuffer, type AudioBufferSourceN
 import Base64 from 'crypto-js/enc-base64';
 import {readFileAssets} from 'react-native-fs';
 import type {VehicleMode} from './campaign';
+import city from './waterfront.json';
+import highlands from './highlands.json';
 
 const assets = {
   engine: 'engine_loop.wav',
@@ -16,6 +18,10 @@ const assets = {
   step4: 'footstep_4.wav',
   tile1: 'tile_step_1.wav',
   tile2: 'tile_step_2.wav',
+  sand1: 'sand_step_1.wav',
+  sand2: 'sand_step_2.wav',
+  grass1: 'grass_step_1.wav',
+  grass2: 'grass_step_2.wav',
   horn: 'horn.wav',
   punch: 'punch.wav',
   swing: 'swing.wav',
@@ -29,6 +35,8 @@ export type CueEvent = {type: AudioCue; id: number};
 type Sample = keyof typeof assets;
 const footsteps = ['step1', 'step2', 'step4', 'step3'] as const;
 const tileSteps = ['tile1', 'tile2'] as const;
+const sandSteps = ['sand1', 'sand2'] as const;
+const grassSteps = ['grass1', 'grass2'] as const;
 type Track = {source: AudioBufferSourceNode; gain: GainNode};
 type AudioState = {
   driving: boolean;
@@ -40,7 +48,30 @@ type AudioState = {
   paused: boolean;
   muted: boolean;
   indoors: boolean;
+  x: number;
+  z: number;
 };
+
+function nearRoad(x: number, z: number, points: readonly {x: number; z: number}[], width: number) {
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1];
+    const b = points[index];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const fraction = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
+    if ((x - a.x - fraction * dx) ** 2 + (z - a.z - fraction * dz) ** 2 < width ** 2) return true;
+  }
+  return false;
+}
+
+function surfaceSteps({indoors, x, z}: AudioState) {
+  if (indoors) return tileSteps;
+  if (z < city.coast.startZ) return footsteps;
+  if (nearRoad(x, z, city.coast.road, 6) ||
+    highlands.roads.some(road => nearRoad(x, z, road.points, road.width / 2))) return footsteps;
+  const beach = city.coast.beach;
+  return x >= beach.west && z >= beach.north && z <= beach.south ? sandSteps : grassSteps;
+}
 
 type Mixer = {
   context: AudioContext;
@@ -117,7 +148,7 @@ function synchronize(mixer: Mixer, state: AudioState) {
     mixer.boost = null;
   }
   if (stepped && !state.driving && state.pace >= 0.10) {
-    const samples = state.indoors ? tileSteps : footsteps;
+    const samples = surfaceSteps(state);
     const effort = Math.min(1, state.pace / 6.2);
     const rate = 0.95 + effort * 0.16 + (state.steps % 2) * 0.035;
     play(mixer, samples[state.steps % samples.length], 0.24 + effort * 0.15, false, rate);
@@ -147,7 +178,7 @@ export function useGameAudio(state: AudioState, cue: CueEvent | null) {
   const sound = useRef<Mixer | null>(null);
   const latest = useRef(state);
   const consumed = useRef(0);
-  const {driving, vehicleMode, boosting, speed, pace, steps, paused, muted, indoors} = state;
+  const {driving, vehicleMode, boosting, speed, pace, steps, paused, muted, indoors, x, z} = state;
 
   useEffect(() => {
     let disposed = false;
@@ -184,9 +215,9 @@ export function useGameAudio(state: AudioState, cue: CueEvent | null) {
   }, []);
 
   useEffect(() => {
-    latest.current = {driving, vehicleMode, boosting, speed, pace, steps, paused, muted, indoors};
+    latest.current = {driving, vehicleMode, boosting, speed, pace, steps, paused, muted, indoors, x, z};
     if (sound.current) synchronize(sound.current, latest.current);
-  }, [driving, vehicleMode, boosting, speed, pace, steps, paused, muted, indoors]);
+  }, [driving, vehicleMode, boosting, speed, pace, steps, paused, muted, indoors, x, z]);
 
   useEffect(() => {
     if (!cue || cue.id <= consumed.current) return;

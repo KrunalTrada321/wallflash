@@ -124,7 +124,7 @@ function GameControls({joystick, autoRun, stopAutoRun, orbit, pitch, throttle, b
           </GestureDetector>
         ) : (
           <>
-            <View style={styles.pedals}>
+            <View style={[styles.pedals, styles.steeringRow]}>
               <DriveButton control="left" value={steerLeft} />
               <DriveButton control="right" value={steerRight} />
             </View>
@@ -197,24 +197,25 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pedals: {flexDirection: 'row', gap: 9, alignItems: 'flex-end'},
-  driveActions: {alignItems: 'flex-end', gap: 8},
-  boostButton: {minWidth: 132, minHeight: 44, paddingHorizontal: 10, borderRadius: 14, backgroundColor: '#ffd48f',
+  steeringRow: {marginBottom: 12},
+  driveActions: {alignItems: 'flex-end', gap: 16},
+  boostButton: {width: 148, minHeight: 46, paddingHorizontal: 13, borderRadius: 24, backgroundColor: '#ffd48f',
     flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderColor: '#ffedc2'},
   boostContent: {flex: 1, gap: 4},
   boostTrack: {height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: '#725b4c55'},
   boostFill: {height: '100%', backgroundColor: '#315c51'},
-  steering: {minWidth: 66, height: 70},
+  steering: {width: 66},
   pedal: {
-    minWidth: 58,
-    height: 64,
+    width: 70,
+    height: 70,
     paddingHorizontal: 8,
-    borderRadius: 16,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 1,
   },
   brake: {backgroundColor: '#18333de9', borderWidth: 1, borderColor: '#84bdc987'},
-  gas: {backgroundColor: '#9ef3d2', height: 82},
+  gas: {backgroundColor: '#9ef3d2'},
   nitro: {backgroundColor: '#ffd48f'},
   nitroOn: {backgroundColor: '#a1f5ff', borderColor: '#eaffff', borderWidth: 2},
   nitroCharging: {opacity: 0.5},

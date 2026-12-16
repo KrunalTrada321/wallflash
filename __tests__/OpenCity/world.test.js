@@ -1,9 +1,37 @@
 jest.mock('react-native-mmkv', () => ({MMKV: jest.fn()}));
 
-import {createWorld, restoreLocation, stepWorld, pointClearOfVehicles} from '../../src/Games/OpenCity/simulation';
-import {decodeLocation} from '../../src/Games/OpenCity/progress';
+import {createWorld, restoreLocation, stepWorld, pointClearOfVehicles, startDelivery} from '../../src/Games/OpenCity/simulation';
+import {buyEngineUpgrade, creditRewardedAd, decodeLocation, decodeProgress, initialProgress} from '../../src/Games/OpenCity/progress';
 
 const location = {x: -24, z: 57.8, yaw: 0, walking: true, vehicle: 'ferrari', altitude: 0};
+
+test.each([stepWorld, restoreLocation, startDelivery])('%p captures initialized render worklet dependencies', worklet => {
+  const pending = [worklet];
+  const checked = new Set();
+  while (pending.length) {
+    const current = pending.pop();
+    if (checked.has(current)) continue;
+    checked.add(current);
+    expect(current.__closure).toBeDefined();
+    for (const dependency of Object.values(current.__closure)) {
+      expect(dependency).toBeDefined();
+      if (typeof dependency === 'function' && dependency.__closure) pending.push(dependency);
+    }
+  }
+});
+
+test('credits completed videos once and spends the saved balance on an engine upgrade', () => {
+  const day = '2026-12-16';
+  const earned = creditRewardedAd(initialProgress, day, 'first');
+  expect(earned.cash).toBe(100);
+  expect(creditRewardedAd(earned, day, 'first')).toBe(earned);
+  expect(buyEngineUpgrade(earned)).toBe(earned);
+
+  const upgraded = buyEngineUpgrade(creditRewardedAd(earned, day, 'second'));
+  const saved = decodeProgress(JSON.stringify(upgraded));
+  expect(saved).toMatchObject({cash: 80, engineLevel: 1, adCount: 2});
+  expect(saved.history[0]).toMatchObject({description: 'Engine upgrade Lv. 1', coins: -120});
+});
 
 test('validates saved locations and restores a player on foot', () => {
   expect(decodeLocation(JSON.stringify({...location, x: 9999}))).toBeNull();

@@ -100,29 +100,6 @@ export function createWorld(harborStage: HarborStage = 'pickup', pickup: Persona
 
 export type World = ReturnType<typeof createWorld>;
 
-export function restoreLocation(world: World, location: SavedLocation, allowVehicle: boolean) {
-  'worklet';
-  if (!location.walking && allowVehicle && (VEHICLES[location.vehicle].mode !== 'air' || location.altitude <= 62)) {
-    if (VEHICLES[location.vehicle].mode === 'road' && !carFits(location.x, location.z, location.yaw, [], null, isBike(location.vehicle) ? BIKES[location.vehicle].length : 4.56)) return false;
-    world.vehicle = location.vehicle;
-    world.roadLength = isBike(location.vehicle) ? BIKES[location.vehicle].length : location.vehicle === 'pickup' ? 4.72 : 4.56;
-    world.carX = location.x; world.carZ = location.z; world.carYaw = location.yaw;
-    world.altitude = VEHICLES[location.vehicle].mode === 'air' ? location.altitude : 0;
-    world.walking = false;
-    world.speed = 0;
-    return true;
-  }
-  if (!location.walking || !freeSpace(location.x, location.z, HERO_RADIUS, true)) return false;
-  if (!pointClearOfVehicles(location.x, location.z, location.x, location.z, [],
-    {x: world.carX, z: world.carZ, yaw: world.carYaw, length: world.roadLength})) return false;
-  world.heroX = location.x; world.heroZ = location.z;
-  world.heroYaw = location.yaw; world.walkingYaw = location.yaw; world.moveYaw = location.yaw;
-  world.walking = true;
-  world.swimming = location.x > city.bounds.east && !isIsland(location.x, location.z);
-  world.lift = world.swimming ? 0.42 : 0;
-  return true;
-}
-
 export function isInsideGalleria(x: number, z: number) {
   'worklet';
   const {west, east, north, south} = harbor.mall;
@@ -280,6 +257,50 @@ export function pointClearOfVehicles(x: number, z: number, oldX: number, oldZ: n
   return true;
 }
 
+export function restoreLocation(world: World, location: SavedLocation, allowVehicle: boolean) {
+  'worklet';
+  if (!location.walking && allowVehicle && (VEHICLES[location.vehicle].mode !== 'air' || location.altitude <= 62)) {
+    if (VEHICLES[location.vehicle].mode === 'road' && !carFits(location.x, location.z, location.yaw, [], null, isBike(location.vehicle) ? BIKES[location.vehicle].length : 4.56)) return false;
+    world.vehicle = location.vehicle;
+    world.roadLength = isBike(location.vehicle) ? BIKES[location.vehicle].length : location.vehicle === 'pickup' ? 4.72 : 4.56;
+    world.carX = location.x; world.carZ = location.z; world.carYaw = location.yaw;
+    world.altitude = VEHICLES[location.vehicle].mode === 'air' ? location.altitude : 0;
+    world.walking = false;
+    world.speed = 0;
+    return true;
+  }
+  if (!location.walking || !freeSpace(location.x, location.z, HERO_RADIUS, true)) return false;
+  if (!pointClearOfVehicles(location.x, location.z, location.x, location.z, [],
+    {x: world.carX, z: world.carZ, yaw: world.carYaw, length: world.roadLength})) return false;
+  world.heroX = location.x; world.heroZ = location.z;
+  world.heroYaw = location.yaw; world.walkingYaw = location.yaw; world.moveYaw = location.yaw;
+  world.walking = true;
+  world.swimming = location.x > city.bounds.east && !isIsland(location.x, location.z);
+  world.lift = world.swimming ? 0.42 : 0;
+  return true;
+}
+
+export function cameraClearance(x: number, y: number, z: number) {
+  'worklet';
+  const buildings = nearbyBuildings(x, z);
+  for (const building of buildings || []) {
+    if (
+      y < building.height + 0.6 &&
+      Math.abs(x - building.x) < building.width / 2 + 0.6 &&
+      Math.abs(z - building.z) < building.depth / 2 + 0.6
+    ) {
+      return false;
+    }
+  }
+  if (x > 7 && x < 56 && z > -50 && z < -24) {
+    for (const barrier of harbor.barriers) {
+      if (y < barrier.height + 0.25 && Math.abs(x - barrier.x) < barrier.width / 2 + 0.22 &&
+        Math.abs(z - barrier.z) < barrier.depth / 2 + 0.22) return false;
+    }
+  }
+  return true;
+}
+
 function heroFits(world: World, x: number, z: number, traffic: readonly TrafficPosition[] = []) {
   'worklet';
   if (!isIsland(x, z) && !isIsland(world.heroX, world.heroZ) &&
@@ -407,11 +428,6 @@ export function toggleVehicle(world: World) {
   if (world.exitRequested && Math.abs(world.speed) < 0.2) {
     exitVehicle(world);
   }
-}
-
-export function startDelivery(world: World, attempt: number) {
-  'worklet';
-  startCampaign(world, 'checkpoint', attempt, 0, DELIVERY_SECONDS);
 }
 
 function parkVehicle(world: World, vehicle: VehicleId, place: Parking) {
@@ -549,25 +565,9 @@ export function startCampaign(world: World, id: MissionId, attempt: number, chec
   }
 }
 
-export function cameraClearance(x: number, y: number, z: number) {
+export function startDelivery(world: World, attempt: number) {
   'worklet';
-  const buildings = nearbyBuildings(x, z);
-  for (const building of buildings || []) {
-    if (
-      y < building.height + 0.6 &&
-      Math.abs(x - building.x) < building.width / 2 + 0.6 &&
-      Math.abs(z - building.z) < building.depth / 2 + 0.6
-    ) {
-      return false;
-    }
-  }
-  if (x > 7 && x < 56 && z > -50 && z < -24) {
-    for (const barrier of harbor.barriers) {
-      if (y < barrier.height + 0.25 && Math.abs(x - barrier.x) < barrier.width / 2 + 0.22 &&
-        Math.abs(z - barrier.z) < barrier.depth / 2 + 0.22) return false;
-    }
-  }
-  return true;
+  startCampaign(world, 'checkpoint', attempt, 0, DELIVERY_SECONDS);
 }
 
 export function dispatchVehicle(world: World, vehicle: VehicleId, traffic: TrafficCar[], preferredPad = -1) {

@@ -1155,9 +1155,12 @@ def make_cover(mesh):
     image.save(OUT / "open_city_cover.jpg", quality=92, optimize=True)
 
 
-def make_audio(name, seconds, sample):
+def make_audio(name, seconds, sample, peak=None):
     sample_rate = 24000
     data = [int(32600 * max(-1, min(1, sample(i / sample_rate)))) for i in range(int(sample_rate * seconds))]
+    if peak is not None:
+        scale = peak * 32600 / max(1, max(map(abs, data)))
+        data = [round(value * scale) for value in data]
     with wave.open(str(RUNTIME / f"{name}.wav"), "wb") as file:
         file.setparams((1, 2, sample_rate, 0, "NONE", "not compressed"))
         file.writeframes(struct.pack("<" + "h" * len(data), *data))
@@ -1176,6 +1179,40 @@ def checkpoint_wave(t):
     return 0.25 * min(1, elapsed * 130, max(0, (0.12 - elapsed) * 21)) * math.sin(math.tau * frequency * t)
 
 
+def make_footsteps():
+    for index, weight in enumerate((0.84, 0.93, 0.90, 1.0), 1):
+        grit = random.Random(184 + index)
+        low = 0
+        mid = 0
+
+        def pavement(t):
+            nonlocal low, mid
+            grain = grit.uniform(-1, 1)
+            low += 0.065 * (grain - low)
+            mid += 0.32 * (grain - mid)
+            heel = (1.1 * low + 0.35 * mid + 0.14 * math.sin(math.tau * (94 - index * 3) * t))
+            contact = min(1, t * 450) * math.exp(-68 * t)
+            toe_time = max(0, t - 0.029 - index * 0.004)
+            scuff = min(1, toe_time * 185) * math.exp(-49 * toe_time)
+            return heel * contact + (0.30 * mid + 0.14 * grain) * scuff
+
+        make_audio(f"footstep_{index}", 0.14, pavement, peak=0.49 * weight)
+    for index, pitch in enumerate((142, 159), 1):
+        grit = random.Random(194 + index)
+        body = 0
+
+        def tile(t):
+            nonlocal body
+            grain = grit.uniform(-1, 1)
+            body += 0.18 * (grain - body)
+            heel = (0.22 * math.sin(math.tau * pitch * t) + 0.63 * body + 0.24 * grain) * math.exp(-83 * t)
+            echo = max(0, t - 0.025)
+            reflection = 0.085 * body * min(1, echo * 250) * math.exp(-34 * echo)
+            return min(1, t * 450) * heel + reflection
+
+        make_audio(f"tile_step_{index}", 0.14, tile, peak=0.40 + 0.02 * index)
+
+
 def make_sounds():
     noise = random.Random(880)
     boost_rng = random.Random(412)
@@ -1190,29 +1227,7 @@ def make_sounds():
                + noise.uniform(-0.035, 0.035) * (0.7 + 0.3 * math.cos(math.tau * 0.25 * t)))
     make_audio("door_latch", 0.24, lambda t: (noise.uniform(-0.60, 0.60) + 0.36 * math.sin(math.tau * 114 * t))
                * min(1, t * 230) * math.exp(-28 * t))
-    for index, weight in enumerate((0.84, 0.93, 0.90, 1.0), 1):
-        grit = random.Random(184 + index)
-        low = 0
-
-        def pavement(t):
-            nonlocal low
-            grain = grit.uniform(-1, 1)
-            low += 0.065 * (grain - low)
-            heel = math.sin(math.tau * (84 - index * 3) * t) * math.exp(-42 * t)
-            toe_time = max(0, t - 0.047 - index * 0.003)
-            scuff = math.sin(min(1, toe_time * 24) * math.pi) * math.exp(-22 * toe_time)
-            return weight * (min(1, t * 350) * (0.51 * heel + low * math.exp(-32 * t))
-                             + scuff * (0.12 * grain + 0.42 * low))
-
-        make_audio(f"footstep_{index}", 0.17, pavement)
-    for index, pitch in enumerate((170, 192), 1):
-        def tile(t):
-            echo = max(0, t - 0.033)
-            first = (0.37 * math.sin(math.tau * pitch * t) + 0.20 * math.sin(math.tau * 940 * t)) * math.exp(-50 * t)
-            reflection = 0.10 * math.sin(math.tau * (pitch + 80) * echo) * math.exp(-32 * echo)
-            return min(1, t * 360) * (first + reflection)
-
-        make_audio(f"tile_step_{index}", 0.18, tile)
+    make_footsteps()
     make_audio("horn", 0.42, lambda t: (0.32 * math.sin(math.tau * 420 * t) + 0.22 * math.sin(math.tau * 501 * t))
                * min(1, t * 60, (0.42 - t) * 25))
     make_audio("punch", 0.18, lambda t: (0.42 * math.sin(math.tau * 93 * t) + noise.uniform(-0.25, 0.25))

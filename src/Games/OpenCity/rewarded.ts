@@ -1,7 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {AdEventType, RewardedAd, RewardedAdEventType, TestIds} from 'react-native-google-mobile-ads';
 import config from '../../../app.json';
-import {AD_COINS} from './progress';
 
 type Status = 'unavailable' | 'loading' | 'ready' | 'playing' | 'retry';
 const unit = __DEV__ ? TestIds.REWARDED : config.openCity.rewardedAdUnitId;
@@ -57,8 +56,8 @@ export function useCoinReward(enabled: boolean, grant: (day: string, id: string)
         ad.show().catch(fail);
       };
     });
-    ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, reward => {
-      if (shown && !earned && (__DEV__ || reward.amount === AD_COINS)) {
+    ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => {
+      if (shown && !earned) {
         earned = true;
         grant(day, id);
         if (closed) dispose();
@@ -68,7 +67,10 @@ export function useCoinReward(enabled: boolean, grant: (day: string, id: string)
     ad.addAdEventListener(AdEventType.CLOSED, () => {
       closed = true;
       show.current = null;
-      if (!detached && mounted.current) setStatus('retry');
+      if (!detached && mounted.current) {
+        if (earned) setRetry(value => value + 1);
+        else setStatus('retry');
+      }
       if (earned) dispose();
       else {
         if (cleanup) clearTimeout(cleanup);

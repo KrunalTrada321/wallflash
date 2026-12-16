@@ -5,16 +5,22 @@ import CityScene from '../../src/Games/OpenCity/CityScene';
 const mockModelMounted = jest.fn();
 const mockModelReleased = jest.fn();
 
+beforeEach(() => {
+  mockModelMounted.mockClear();
+  mockModelReleased.mockClear();
+});
+
 jest.mock('react-native-filament', () => {
   const ReactModule = require('react');
   return {
     FilamentScene: ({children}) => children,
     FilamentView: () => ReactModule.createElement('NativeSurface'),
-    Skybox: () => null,
-    EnvironmentalLight: () => null,
-    Light: () => null,
+    Skybox: ({colorInHex}) => ReactModule.createElement('NativeSkybox', {colorInHex}),
+    EnvironmentalLight: ({intensity}) => ReactModule.createElement('NativeIndirectLight', {intensity}),
+    Light: ({intensity}) => ReactModule.createElement('NativeDirectionalLight', {intensity}),
     useFilamentContext: () => ({}),
     useSyncSharedValue: value => value,
+    useWorkletEffect: () => {},
     useModel: () => {
       ReactModule.useEffect(() => {
         mockModelMounted();
@@ -23,6 +29,31 @@ jest.mock('react-native-filament', () => {
       return {state: 'loading'};
     },
   };
+});
+
+test('the night cycle uses a black sky and keeps the scene lit', () => {
+  jest.useFakeTimers();
+  let tree;
+  try {
+    act(() => { tree = renderer.create(<CityScene initialPickup={null} initialLocation={null}
+      allowSavedVehicle={false} resumeHarborStage="pickup" performanceMode={false} renderingEnabled
+      onAssetsLoaded={jest.fn()} onHud={jest.fn()} />); });
+    const daySky = tree.root.findByType('NativeSkybox').props.colorInHex;
+    const dayLight = tree.root.findByType('NativeDirectionalLight').props.intensity;
+    expect(daySky).not.toBe('#000000');
+
+    act(() => jest.advanceTimersByTime(180_000));
+
+    expect(tree.root.findByType('NativeSkybox').props.colorInHex).toBe('#000000');
+    expect(tree.root.findByType('NativeIndirectLight').props.intensity).toBeGreaterThan(0);
+    const nightLight = tree.root.findByType('NativeDirectionalLight').props.intensity;
+    expect(nightLight).toBeGreaterThan(0);
+    expect(nightLight).toBeLessThan(dayLight);
+    expect(tree.root.findAllByType('NativeSurface')).toHaveLength(1);
+  } finally {
+    if (tree) act(() => { tree.unmount(); });
+    jest.useRealTimers();
+  }
 });
 
 jest.mock('react-native-worklets-core', () => {

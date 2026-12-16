@@ -49,12 +49,11 @@ type Mixer = {
   engine: Track | null;
   engineSample: 'engine' | 'rotor';
   boost: Track | null;
-  step: Track | null;
   cue: Track | null;
   steps: number;
 };
 
-function play(mixer: Mixer, name: Sample, volume: number, loop = false): Track | null {
+function play(mixer: Mixer, name: Sample, volume: number, loop = false, rate = 1): Track | null {
   const buffer = mixer.samples[name];
   if (!buffer) return null;
   const source = mixer.context.createBufferSource();
@@ -62,6 +61,7 @@ function play(mixer: Mixer, name: Sample, volume: number, loop = false): Track |
   gain.gain.value = volume;
   source.buffer = buffer;
   source.loop = loop;
+  source.playbackRate.value = rate;
   source.connect(gain);
   gain.connect(mixer.context.destination);
   const track = {source, gain};
@@ -90,7 +90,6 @@ function synchronize(mixer: Mixer, state: AudioState) {
     for (const track of mixer.tracks) stop(mixer, track);
     mixer.engine = null;
     mixer.boost = null;
-    mixer.step = null;
     mixer.cue = null;
     return;
   }
@@ -117,13 +116,11 @@ function synchronize(mixer: Mixer, state: AudioState) {
     stop(mixer, mixer.boost);
     mixer.boost = null;
   }
-  if (state.driving || state.pace < 0.10) {
-    stop(mixer, mixer.step);
-    mixer.step = null;
-  } else if (stepped) {
-    stop(mixer, mixer.step);
+  if (stepped && !state.driving && state.pace >= 0.10) {
     const samples = state.indoors ? tileSteps : footsteps;
-    mixer.step = play(mixer, samples[state.steps % samples.length], state.pace > 2.7 ? 0.34 : 0.25);
+    const effort = Math.min(1, state.pace / 6.2);
+    const rate = 0.95 + effort * 0.16 + (state.steps % 2) * 0.035;
+    play(mixer, samples[state.steps % samples.length], 0.24 + effort * 0.15, false, rate);
   }
 }
 
@@ -168,7 +165,7 @@ export function useGameAudio(state: AudioState, cue: CueEvent | null) {
       try {
         context = new AudioContext();
         const mixer: Mixer = {context, samples, tracks: new Set(), engine: null, engineSample: 'engine',
-          boost: null, step: null, cue: null, steps: latest.current.steps};
+          boost: null, cue: null, steps: latest.current.steps};
         sound.current = mixer;
         synchronize(mixer, latest.current);
       } catch (error) {

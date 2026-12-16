@@ -66,6 +66,8 @@ function select(people, state, x = 0, range = 100, perModel = 2) {
 test('selects the nearest people within each model budget and retains their slots', () => {
   const people = [40, 35, 5, 7, 3, 4, 130, 140].map(x => ({x, z: 0}));
   const state = crowdState(people.length);
+  Object.defineProperty(state.visible, 'fill', {value: undefined});
+  Object.defineProperty(state.slots, 'includes', {value: undefined});
   select(people, state);
   expect(state.slots).toEqual([4, 5, 2, 3]);
   const originalSlots = [...state.slots];

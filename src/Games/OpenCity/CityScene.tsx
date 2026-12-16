@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {StyleSheet} from 'react-native';
+import {Platform, StyleSheet} from 'react-native';
 import {
   EnvironmentalLight,
   FilamentScene,
@@ -9,8 +9,10 @@ import {
   useFilamentContext,
   useModel,
   useSyncSharedValue,
+  useWorkletEffect,
   type Entity,
   type DynamicResolutionOptions,
+  type EngineConfig,
   type FilamentInstance,
   type Float3,
   type FrameInfo,
@@ -92,11 +94,18 @@ const PEDESTRIAN_INSTANCES = {instanceCount: PEDESTRIANS_PER_MODEL, shouldReleas
 const BOOST_FLAME_INSTANCES = {instanceCount: 3};
 const HELICOPTER_INSTANCES = {instanceCount: 2};
 const IBL_SOURCE = {uri: 'RNF_default_env_ibl.ktx'};
+const CITY_LIGHTING = [
+  {sky: '#a7c4d7', ambient: 20_000, intensity: 40_000, kelvin: 4200, direction: [-0.8, -0.35, -0.45]},
+  {sky: '#82b7d6', ambient: 24_000, intensity: 58_000, kelvin: 5400, direction: [-0.55, -0.70, -0.45]},
+  {sky: '#000000', ambient: 15_000, intensity: 9_000, kelvin: 8500, direction: [0.45, -0.80, 0.40]},
+] satisfies {sky: string; ambient: number; intensity: number; kelvin: number; direction: Float3}[];
 const SCENE_RESOLUTION: DynamicResolutionOptions = {enabled: true, homogeneousScaling: true, minScale: [0.66, 0.66]};
 const PERFORMANCE_RESOLUTION: DynamicResolutionOptions = {
   enabled: true, homogeneousScaling: true, minScale: [0.52, 0.52], maxScale: [0.82, 0.82],
 };
 const FRAME_RATE_OPTIONS = {headRoomRatio: 0.15, scaleRate: 1 / 8};
+const REALME_ENGINE_CONFIG: EngineConfig & {disableAndroidFrameTimestamps: number} = {disableAndroidFrameTimestamps: 1};
+let nextSceneId = 0;
 export const CITY_ASSET_COUNT = 19;
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
 export type JobCommand = {serial: number; id: MissionId | null; attempt: number; checkpoint: number; remaining: number;
@@ -242,6 +251,7 @@ function animate(actorData: Actor, clip: number, time: number) {
 }
 
 function createDrawState(world: World) {
+  'worklet';
   return {
     frameTime: 0,
     hudTime: 0.1,
@@ -344,16 +354,28 @@ function createDrawState(world: World) {
   };
 }
 
+type SimulationState = {
+  world: World;
+  people: ReturnType<typeof createPeople>;
+  traffic: ReturnType<typeof createTraffic>;
+};
+type SceneState = SimulationState & {draw: ReturnType<typeof createDrawState>};
+
+function sceneStates() {
+  'worklet';
+  const runtime = globalThis as typeof globalThis & {openCitySceneStates?: Map<number, SceneState>};
+  return runtime.openCitySceneStates ??= new Map<number, SceneState>();
+}
+
 function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) => void}) {
+  const [sceneId] = useState(() => nextSceneId++);
   const [dayPhase, setDayPhase] = useState(0);
   useEffect(() => {
     if (!props.renderingEnabled) return;
-    const timer = setInterval(() => setDayPhase(phase => (phase + 1) % 3), 90_000);
+    const timer = setInterval(() => setDayPhase(phase => (phase + 1) % CITY_LIGHTING.length), 90_000);
     return () => clearInterval(timer);
   }, [props.renderingEnabled]);
-  const skyColor = dayPhase === 0 ? '#a7c4d7' : dayPhase === 1 ? '#82b7d6' : '#202b4b';
-  const sunIntensity = dayPhase === 0 ? 40_000 : dayPhase === 1 ? 58_000 : 4_500;
-  const environmentIntensity = dayPhase === 0 ? 20_000 : dayPhase === 1 ? 24_000 : 7_000;
+  const lighting = CITY_LIGHTING[dayPhase];
   const {camera, view, transformManager, nameComponentManager} = useFilamentContext();
   const cityModel = useModel(CITY_MODEL);
   const heroModel = useModel(HERO_MODEL, {shouldReleaseSourceData: false});
@@ -458,18 +480,21 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
       return [{turn, spin, front: index < 2, origin: transformManager.getTransform(turn).translation}];
     });
   }, [carAsset, transformManager]);
-  const initialWorld = useMemo(() => {
+  const [initialState] = useState(() => {
     const world = createWorld(props.resumeHarborStage, props.initialPickup);
     if (props.initialLocation) restoreLocation(world, props.initialLocation, props.allowSavedVehicle);
-    return world;
-  }, [props.resumeHarborStage, props.initialPickup, props.initialLocation, props.allowSavedVehicle]);
-  const initialDrawState = useMemo(() => createDrawState(initialWorld), [initialWorld]);
-  const initialPeople = useMemo(createPeople, []);
-  const initialTraffic = useMemo(createTraffic, []);
-  const simulation = useSharedValue(initialWorld);
-  const drawState = useSharedValue(initialDrawState);
-  const peopleState = useSharedValue(initialPeople);
-  const trafficState = useSharedValue(initialTraffic);
+    return JSON.stringify({world, people: createPeople(), traffic: createTraffic()} satisfies SimulationState);
+  });
+  useWorkletEffect(() => {
+    'worklet';
+    // Parsing here gives the render runtime ordinary JS objects without shared-value proxies.
+    const state = JSON.parse(initialState) as SimulationState;
+    sceneStates().set(sceneId, {...state, draw: createDrawState(state.world)});
+    return () => {
+      'worklet';
+      sceneStates().delete(sceneId);
+    };
+  });
   const stick = useSyncSharedValue(props.joystick);
   const orbit = useSyncSharedValue(props.orbit);
   const pitch = useSyncSharedValue(props.pitch);
@@ -498,10 +523,10 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
       !rippleEntity || !gunEntity || !ringEntity) {
       return;
     }
-    const previous = drawState.value;
-    const world = simulation.value;
-    const people = peopleState.value;
-    const traffic = trafficState.value;
+    // The render runtime keeps the simulation alive when the native surface is recreated.
+    const localState = sceneStates().get(sceneId);
+    if (!localState) return;
+    const {draw: previous, world, people, traffic} = localState;
     const aspect = view.getAspectRatio();
     if (!(aspect > 0)) {
       return;
@@ -634,6 +659,7 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
     const wasWalking = world.walking;
     const wasSwimming = world.swimming;
     const oldSoundId = previous.streetSoundId;
+    const lastSteps = world.steps;
     const wasExiting = world.exitRequested;
     const hadPace = world.heroPace > 0.10;
     const lastCheckpoint = world.checkpoint;
@@ -1130,7 +1156,7 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
       || wasHurt !== (previous.hurtTime > 0)
       || world.walking !== wasWalking || world.exitRequested !== wasExiting
       || hadPace !== (world.heroPace > 0.10) || oldDoor !== previous.door || wasBoosting !== world.boosting
-      || wasSwimming !== world.swimming || previous.streetSoundId !== oldSoundId ||
+      || wasSwimming !== world.swimming || world.steps !== lastSteps || previous.streetSoundId !== oldSoundId ||
       harborBefore !== world.harborStage || previousHarborAction !== availableHarborAction || wasInsideMall !== insideMall) {
       previous.hudTime = 0;
       publish({
@@ -1183,16 +1209,15 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
       });
     }
   }, [bikeParts, scooterEntity, cityAsset, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
-    props.initialLocation, props.allowSavedVehicle, drawState, simulation, peopleState, trafficState, view, camera, paused, streetAction, equippedWeapon, harborInteraction, performanceMode, reportDetail, resetFrame,
+    props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, performanceMode, reportDetail, resetFrame,
     jobCommand, vehicleCommand, availableJobs, interaction, stick, orbit, pitch, autoRun, throttle, brake, steerLeft, steerRight,
     climb, nitroRequest, descend, trigger, engineLevel, transformManager, publish]);
 
   return (
     <>
-      <Skybox colorInHex={skyColor} />
-      <EnvironmentalLight key={dayPhase} source={IBL_SOURCE} intensity={environmentIntensity} />
-      <Light type="directional" colorKelvin={dayPhase === 0 ? 4200 : dayPhase === 1 ? 5400 : 7500}
-        intensity={sunIntensity} direction={dayPhase === 0 ? [-0.8, -0.35, -0.45] : [-0.55, -0.70, -0.45]} />
+      <Skybox colorInHex={lighting.sky} />
+      <EnvironmentalLight key={dayPhase} source={IBL_SOURCE} intensity={lighting.ambient} />
+      <Light type="directional" colorKelvin={lighting.kelvin} intensity={lighting.intensity} direction={lighting.direction} />
       {renderingEnabled && <FilamentView style={styles.view} enableTransparentRendering={false} renderCallback={renderFrame} />}
     </>
   );
@@ -1200,8 +1225,11 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
 
 export default function CityScene(props: SceneProps) {
   const [adaptiveDetail, setAdaptiveDetail] = useState(false);
+  // This model has stalled in native window frame-timestamp queries on both Android backends.
+  const affectedDevice = Platform.OS === 'android' && Platform.constants.Model === 'RMX3782';
   return (
-    <FilamentScene shadowing={false} postProcessing
+    <FilamentScene backend={affectedDevice ? 'vulkan' : undefined} config={affectedDevice ? REALME_ENGINE_CONFIG : undefined}
+      shadowing={false} postProcessing
       frameRateOptions={FRAME_RATE_OPTIONS}
       dynamicResolutionOptions={props.performanceMode || adaptiveDetail ? PERFORMANCE_RESOLUTION : SCENE_RESOLUTION} antiAliasing="FXAA">
       <SceneContent {...props} onDetailChange={setAdaptiveDetail} />

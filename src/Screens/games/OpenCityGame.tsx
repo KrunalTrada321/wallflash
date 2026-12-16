@@ -33,7 +33,9 @@ import {rewardDay, useCoinReward} from '../../Games/OpenCity/rewarded';
 import {
   AD_COINS,
   AD_DAILY_LIMIT,
+  buyEngineUpgrade,
   creditRewardedAd,
+  enginePrice,
   finishJob,
   initialProgress,
   purchaseVehicle,
@@ -46,12 +48,14 @@ import {
 } from '../../Games/OpenCity/progress';
 import {WEAPONS, weaponInfo, type StreetAction, type Weapon} from '../../Games/OpenCity/streetLife';
 import {defaultGraphics} from '../../Games/OpenCity/runtime';
+import {MAX_ENGINE_LEVEL} from '../../Games/OpenCity/simulation';
 
 const GameScene = memo(CityScene);
 const MINT = '#8ce9e3';
 const INK = '#221425';
 const WHITE = '#fff5fb';
 const PINK = '#ff9ecb';
+const GOLD = '#ffd58b';
 const WEAPON_ICON = {fists: 'hand-left', gun: 'locate'};
 const PAD_NAMES = ['Harbor helipad', 'Hillview helipad', 'Lighthouse helipad'];
 const FLEET_DEPOT: Waypoint = {...DEPOT, id: 'depot', name: 'West Depot', icon: 'car-sport-outline'};
@@ -60,19 +64,22 @@ const BOAT_DEPOT: Waypoint = {x: 81, z: 55, id: 'dock', name: 'Ferry docks', ico
 type Overlay = 'pause' | 'result' | 'map' | 'briefing' | 'wallet' | 'fleet' | 'arcade' | null;
 type Result = {id: MissionId; attempt: number; checkpoint: number; completed: boolean; time: number; paid: boolean; coins: number};
 
-function Action({title, icon, onPress, secondary = false}: {
+function Action({title, icon, onPress, secondary = false, disabled = false}: {
   title: string;
   icon: string;
   onPress: () => void;
   secondary?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      disabled={disabled}
       onPress={onPress}
       style={({pressed}) => [
         styles.action,
         secondary && styles.secondary,
+        disabled && styles.disabledAction,
         pressed && styles.dimmed,
       ]}>
       <Ionicons name={icon} size={18} color={secondary ? PINK : INK} />
@@ -127,7 +134,7 @@ function JumpButton({climb}: {climb: SharedValue<number>}) {
     .onBegin(() => {climb.value = 1;})
     .onFinalize(() => {climb.value = 0;}), [climb]);
   return <GestureDetector gesture={gesture}><Animated.View accessible accessibilityRole="button"
-    accessibilityLabel="Jump. Hold to fly with the jetpack" style={[styles.iconButton, styles.captionButton]}>
+    accessibilityLabel="Jump. Hold to fly with the jetpack" style={[styles.iconButton, styles.captionButton, styles.jumpButton]}>
     <Ionicons name="arrow-up-outline" size={22} color={WHITE} /><Text style={styles.buttonCaption}>Jump</Text>
   </Animated.View></GestureDetector>;
 }
@@ -175,6 +182,8 @@ export default function OpenCityGame() {
   const vehicleSerial = useRef(0);
   const focusedRef = useRef(false);
   const overlayRef = useRef<Overlay>(null);
+  const walletBack = useRef<'pause' | null>(null);
+  const fleetBack = useRef<'pause' | 'wallet'>('pause');
   const actionId = useRef(0);
   const mapView = useRef<MapViewport | null>(null);
 
@@ -253,6 +262,17 @@ export default function OpenCityGame() {
     setOverlay(next);
   }, [paused, clearControls]);
 
+  function openWallet(from: 'pause' | null) {
+    walletBack.current = from;
+    showOverlay('wallet');
+  }
+
+  function openFleet(from: 'pause' | 'wallet') {
+    fleetBack.current = from;
+    setFleetChoice(null);
+    showOverlay('fleet');
+  }
+
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
     paused.value = overlayRef.current !== null || AppState.currentState !== 'active';
@@ -270,8 +290,10 @@ export default function OpenCityGame() {
           showOverlay(null);
           break;
         case 'wallet':
+          showOverlay(walletBack.current);
+          break;
         case 'fleet':
-          showOverlay('pause');
+          showOverlay(fleetBack.current);
           break;
         case 'result':
           break;
@@ -514,6 +536,12 @@ export default function OpenCityGame() {
     if (next !== latest && commit(next)) setNotice(VEHICLES[id].name + ' added to your fleet');
   }
 
+  function upgradeEngine() {
+    const current = progressRef.current;
+    const next = buyEngineUpgrade(current);
+    if (next !== current && commit(next)) setNotice('Engine upgraded to level ' + next.engineLevel);
+  }
+
   useGameAudio({
     driving: hud?.walking === false,
     vehicleMode: VEHICLES[hud?.vehicle ?? 'ferrari'].mode,
@@ -533,6 +561,9 @@ export default function OpenCityGame() {
   const briefingMission = briefing && CAMPAIGN[briefing];
   const canCall = hud?.walking === true && !hud.swimming && !isDelivering && !progress.activeJob;
   const showHud = hud && introDone && !overlay;
+  const coinBalance = progress.cash.toLocaleString();
+  const engineMaxed = progress.engineLevel >= MAX_ENGINE_LEVEL;
+  const upgradeCost = enginePrice(progress.engineLevel);
   const kmh = Math.round(Math.abs(hud?.speed ?? 0) * 3.6);
   const harborStage = hud?.harborStage ?? loaded.progress.harborStage;
   const walking = hud?.walking !== false;
@@ -611,13 +642,21 @@ export default function OpenCityGame() {
             descend={descend} vehicleMode={currentVehicle.mode} walking={hud.walking} />
           <View style={styles.hud} pointerEvents="box-none">
             <View style={styles.instrumentColumn} pointerEvents="box-none">
-              {hud.walking && <View style={styles.vitals} accessibilityLabel={'Health ' + hud.health}>
-                <Ionicons name="heart" size={15} color={hud.health <= 28 ? '#ffc0ad' : MINT} />
-                <View style={styles.healthTrack}>
-                  <View style={[styles.healthFill, {width: `${hud.health / 2}%`}, hud.health <= 28 && styles.healthLow]} />
-                </View>
-                <Text style={styles.healthNumber}>{hud.health}</Text>
-              </View>}
+              <View style={styles.statusRow} pointerEvents="box-none">
+                {hud.walking && <View style={styles.vitals} accessible accessibilityLabel={'Health ' + hud.health}>
+                  <Ionicons name="heart" size={15} color={hud.health <= 28 ? '#ffc0ad' : MINT} />
+                  <View style={styles.healthTrack}>
+                    <View style={[styles.healthFill, {width: `${hud.health / 2}%`}, hud.health <= 28 && styles.healthLow]} />
+                  </View>
+                  <Text style={styles.healthNumber}>{hud.health}</Text>
+                </View>}
+                <Pressable accessibilityRole="button" accessibilityLabel={`${coinBalance} coins. Open coin wallet`} hitSlop={5}
+                  onPress={() => openWallet(null)} style={({pressed}) => [styles.coinButton, pressed && styles.dimmed]}>
+                  <Ionicons name="cash-outline" size={16} color={GOLD} />
+                  <Text style={styles.coinText}>{coinBalance} coins</Text>
+                  <Ionicons name="add" size={14} color={GOLD} />
+                </Pressable>
+              </View>
               {activeObjective !== '' && (
                 <View style={styles.instrument}>
                   <Ionicons name="flag" color={MINT} size={15} />
@@ -645,9 +684,21 @@ export default function OpenCityGame() {
                   currentVehicle.mode === 'air' ? 'Land on a marked H pad to exit' : 'Move to a clear spot to exit'}</Text>
               )}
             </View>
-            <View style={styles.mapColumn} pointerEvents="box-none">
+            <View style={styles.mapControls} pointerEvents="box-none">
               <HudButton icon="pause" label="Pause Open City" onPress={() => showOverlay('pause')} />
-              <Minimap hud={hud} destination={destination} path={route} missions={missionPins} open={() => showOverlay('map')} />
+              <View style={styles.mapColumn} pointerEvents="box-none">
+                <Minimap hud={hud} destination={destination} path={route} missions={missionPins} open={() => showOverlay('map')} />
+                {hud.walking && !hud.swimming && !inside && <View style={styles.loadout}>
+                  {WEAPONS.map(slot => (
+                    <Pressable key={slot} accessibilityRole="button" accessibilityState={{selected: slot === weapon}}
+                      accessibilityLabel={`Equip ${weaponInfo[slot].label}`} onPress={() => equipWeapon(slot)}
+                      style={({pressed}) => [styles.slot, slot === weapon && styles.slotSelected, pressed && styles.dimmed]}>
+                      <Ionicons name={WEAPON_ICON[slot]} size={14} color={slot === weapon ? MINT : WHITE} />
+                      <Text style={[styles.slotText, slot === weapon && styles.slotTextSelected]}>{weaponInfo[slot].label}</Text>
+                    </Pressable>
+                  ))}
+                </View>}
+              </View>
             </View>
           </View>
           {hud.walking && !hud.swimming && !inside && (weapon !== 'fists' || hud.hit) && (
@@ -696,18 +747,8 @@ export default function OpenCityGame() {
                   label={running ? 'Stop continuous run' : 'Start continuous run'} onPress={toggleRun} marked={running} />
               </View>
               <View style={styles.streetControls} pointerEvents="box-none">
-                {!inside && <View style={styles.loadout} accessibilityLabel="Weapons">
-                  {WEAPONS.map(slot => (
-                    <Pressable key={slot} accessibilityRole="button" accessibilityState={{selected: slot === weapon}}
-                      accessibilityLabel={`Equip ${weaponInfo[slot].label}`} onPress={() => equipWeapon(slot)}
-                      style={({pressed}) => [styles.slot, slot === weapon && styles.slotSelected, pressed && styles.dimmed]}>
-                      <Ionicons name={WEAPON_ICON[slot]} size={14} color={slot === weapon ? MINT : WHITE} />
-                      <Text style={[styles.slotText, slot === weapon && styles.slotTextSelected]}>{weaponInfo[slot].label}</Text>
-                    </Pressable>
-                  ))}
-                </View>}
-                <View style={styles.streetRow} pointerEvents="box-none">
-                  <JumpButton climb={climb} />
+                <JumpButton climb={climb} />
+                <View style={styles.streetAction} pointerEvents="box-none">
                   {!inside && (weapon === 'gun' ? <RifleTrigger trigger={trigger} orbit={orbit} pitch={pitch} tap={() => sendStreetAction('attack')} /> :
                     <HudButton icon={WEAPON_ICON.fists} label="Punch" caption="Punch" onPress={() => sendStreetAction('attack')} marked primary />)}
                 </View>
@@ -733,24 +774,75 @@ export default function OpenCityGame() {
       {overlay === 'arcade' && <View style={styles.shade}>
         <ArcadeCabinet best={progress.arcadeBest} record={recordArcade} close={() => showOverlay(null)} />
       </View>}
-      {overlay && overlay !== 'map' && overlay !== 'arcade' && (
+      {overlay === 'wallet' && (
+        <LinearGradient colors={['#30203c', '#17111f']} style={styles.walletScreen} accessibilityViewIsModal>
+          <View style={styles.walletContent}>
+            <View style={styles.panelHeader}>
+              <HudButton icon="arrow-back" label="Close coin wallet" onPress={() => showOverlay(walletBack.current)} />
+              <Text accessibilityRole="header" style={styles.panelTitle}>Coin wallet</Text>
+              <View style={styles.walletBalance}>
+                <Ionicons name="cash-outline" size={19} color={GOLD} />
+                <Text style={styles.walletBalanceText}>{coinBalance} coins</Text>
+              </View>
+            </View>
+            <ScrollView contentContainerStyle={styles.walletScroll}>
+              <View style={styles.walletCards}>
+                <View style={styles.walletCard}>
+                  <Text accessibilityRole="header" style={styles.fleetName}>Earn coins</Text>
+                  <Text style={styles.panelDetail}>{AD_COINS} coins per completed video · {adsUsed}/{AD_DAILY_LIMIT} today</Text>
+                  {pendingAd ? (
+                    <Action icon="save-outline" title="Save earned coins" onPress={() => grantAd(pendingAd.day, pendingAd.id)} />
+                  ) : adsUsed >= AD_DAILY_LIMIT ? (
+                    <Text style={styles.panelDetail}>Daily video limit reached</Text>
+                  ) : ad.status === 'unavailable' ? (
+                    <Text style={styles.panelDetail}>Rewarded videos are unavailable.</Text>
+                  ) : (
+                    <Action icon="film-outline" title={ad.status === 'ready' ? 'Watch video' : ad.status === 'retry' ? 'Load video' :
+                      ad.status === 'playing' ? 'Video playing' : 'Loading video…'}
+                      disabled={ad.status === 'loading' || ad.status === 'playing'} onPress={ad.watch} />
+                  )}
+                </View>
+                <View style={styles.walletCard}>
+                  <Text accessibilityRole="header" style={styles.fleetName}>Spend coins</Text>
+                  <Text style={styles.panelDetail}>Ferrari engine · Level {progress.engineLevel}/{MAX_ENGINE_LEVEL}</Text>
+                  <View style={styles.panelActions}>
+                    <Action icon="speedometer-outline" title={engineMaxed ? 'Engine maxed' : `Upgrade · ${upgradeCost} coins`}
+                      disabled={engineMaxed || progress.cash < upgradeCost} onPress={upgradeEngine} />
+                    <Action icon="car-sport-outline" title="Fleet" onPress={() => openFleet('wallet')} secondary />
+                  </View>
+                </View>
+              </View>
+              {!!notice && <Text accessibilityLiveRegion="polite" style={styles.panelDetail}>{notice}</Text>}
+              {saveError && <Text style={styles.error}>Local progress could not be saved.</Text>}
+              {progress.history.length > 0 && <View>
+                <Text accessibilityRole="header" style={styles.fleetName}>Recent activity</Text>
+                {progress.history.map(item => <View key={item.id} style={styles.fleetRow}>
+                  <Text style={styles.panelDetail}>{item.description}</Text>
+                  <Text style={styles.balance}>{item.coins > 0 ? '+' : ''}{item.coins}</Text>
+                </View>)}
+              </View>}
+            </ScrollView>
+          </View>
+        </LinearGradient>
+      )}
+      {overlay && overlay !== 'map' && overlay !== 'arcade' && overlay !== 'wallet' && (
         <View style={styles.shade} accessibilityViewIsModal>
           <LinearGradient colors={['#30203c', '#17111f']} style={styles.panel}>
             <View style={styles.panelHeader}>
               <View style={styles.panelAccent} />
               <Text accessibilityRole="header" style={styles.panelTitle}>
-                {overlay === 'pause' ? 'Paused' : overlay === 'wallet' ? 'Wallet' : overlay === 'fleet' ? 'Fleet' :
+                {overlay === 'pause' ? 'Paused' : overlay === 'fleet' ? 'Fleet' :
                   overlay === 'briefing' ? briefingMission?.name : result?.completed ? 'Mission complete' : 'Time expired'}
               </Text>
-              {(overlay === 'fleet' || overlay === 'wallet') && <Text style={styles.balance}>{progress.cash} coins</Text>}
+              {overlay === 'fleet' && <Text style={styles.balance}>{coinBalance} coins</Text>}
             </View>
             {overlay === 'pause' && (
               <>
                 <Action icon="play" title="Resume" onPress={() => showOverlay(null)} />
                 <View style={styles.panelActions}>
                   <Action icon="flag-outline" title="Mission map" onPress={() => showOverlay('map')} secondary />
-                  <Action icon="wallet-outline" title={progress.cash + ' coins'} onPress={() => showOverlay('wallet')} secondary />
-                  <Action icon="car-sport-outline" title="Fleet" onPress={() => {setFleetChoice(null); showOverlay('fleet');}} secondary />
+                  <Action icon="wallet-outline" title={coinBalance + ' coins'} onPress={() => openWallet('pause')} secondary />
+                  <Action icon="car-sport-outline" title="Fleet" onPress={() => openFleet('pause')} secondary />
                   <Action icon={progress.muted ? 'volume-mute' : 'volume-high'} title={progress.muted ? 'Sound off' : 'Sound on'}
                     onPress={() => commit({...progressRef.current, muted: !progress.muted})} secondary />
                   <Action icon="speedometer-outline" title={progress.graphics === 'performance' ? 'Performance' : 'Balanced'}
@@ -794,24 +886,6 @@ export default function OpenCityGame() {
                     : <Action icon="car-outline" title="Free roam" onPress={() => leaveJob()} />}
                   {(result.paid || !result.completed) && <Action icon="map-outline" title="Mission map" onPress={() => leaveJob('map')} secondary />}
                 </View>
-              </>
-            )}
-            {overlay === 'wallet' && (
-              <>
-                <Text style={styles.panelDetail}>Rewarded videos  /  {adsUsed} of {AD_DAILY_LIMIT} used today</Text>
-                {pendingAd && <Action icon="save-outline" title="Save earned coins" onPress={() => grantAd(pendingAd.day, pendingAd.id)} />}
-                {!pendingAd && adsUsed < AD_DAILY_LIMIT && (ad.status === 'ready' || ad.status === 'retry') &&
-                  <Action icon="film-outline" title={ad.status === 'ready' ? 'Watch video for ' + AD_COINS + ' coins' : 'Load rewarded video'}
-                    onPress={ad.watch} />}
-                {adsUsed < AD_DAILY_LIMIT && (ad.status === 'unavailable' || ad.status === 'loading') &&
-                  <Text style={styles.panelDetail}>{ad.status === 'loading' ? 'Loading rewarded video…' : 'Rewarded videos are unavailable.'}</Text>}
-                <ScrollView style={styles.panelScroll}>
-                  {progress.history.map(item => <View key={item.id} style={styles.fleetRow}>
-                    <Text style={styles.panelDetail}>{item.description}</Text>
-                    <Text style={styles.balance}>{item.coins > 0 ? '+' : ''}{item.coins}</Text>
-                  </View>)}
-                </ScrollView>
-                <Action icon="arrow-back" title="Back" onPress={() => showOverlay('pause')} secondary />
               </>
             )}
             {overlay === 'fleet' && (
@@ -861,7 +935,7 @@ export default function OpenCityGame() {
                     })}
                   </ScrollView>
                 )}
-                <Action icon="arrow-back" title="Back" onPress={() => fleetChoice ? setFleetChoice(null) : showOverlay('pause')} secondary />
+                <Action icon="arrow-back" title="Back" onPress={() => fleetChoice ? setFleetChoice(null) : showOverlay(fleetBack.current)} secondary />
               </>
             )}
             {!!notice && <Text style={styles.panelDetail}>{notice}</Text>}
@@ -885,8 +959,12 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   instrumentColumn: {alignItems: 'flex-start', gap: 5},
-  vitals: {flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, paddingHorizontal: 8,
-    borderRadius: 7, backgroundColor: '#10272bde', borderWidth: 1, borderColor: '#79c6b864'},
+  statusRow: {minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6},
+  vitals: {flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingHorizontal: 8,
+    borderRadius: 8, backgroundColor: '#10272bde', borderWidth: 1, borderColor: '#79c6b864'},
+  coinButton: {flexDirection: 'row', alignItems: 'center', gap: 5, height: 34, paddingHorizontal: 9,
+    borderRadius: 8, backgroundColor: '#2d2334ed', borderWidth: 1, borderColor: '#d9a6619e'},
+  coinText: {color: GOLD, fontSize: 13, fontWeight: '900', fontVariant: ['tabular-nums']},
   healthTrack: {width: 78, height: 5, borderRadius: 3, overflow: 'hidden', backgroundColor: '#eafff62c'},
   healthFill: {height: '100%', backgroundColor: '#8ce9c6'},
   healthLow: {backgroundColor: '#ff876d'},
@@ -898,10 +976,12 @@ const styles = StyleSheet.create({
   speedometer: {paddingHorizontal: 8, paddingBottom: 7, backgroundColor: '#21172cbb'},
   speed: {color: WHITE, fontSize: 26, fontWeight: '900', fontVariant: ['tabular-nums'], letterSpacing: -0.8},
   speedUnits: {fontSize: 10, fontWeight: '700', letterSpacing: 0},
-  mapColumn: {flexDirection: 'row', alignItems: 'flex-start', gap: 6},
+  mapControls: {flexDirection: 'row', alignItems: 'flex-start', gap: 6},
+  mapColumn: {gap: 6, alignItems: 'stretch'},
   iconButton: {minWidth: 46, minHeight: 46, borderRadius: 23, backgroundColor: '#112a32cc', borderColor: '#8cbdc47d',
     borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
   captionButton: {minWidth: 58, minHeight: 51, gap: 2, paddingHorizontal: 9},
+  jumpButton: {minWidth: 76},
   primaryControl: {minWidth: 70, minHeight: 70, borderRadius: 35, borderWidth: 2},
   buttonCaption: {fontSize: 10, fontWeight: '800', color: WHITE, textTransform: 'uppercase'},
   darkCaption: {color: INK},
@@ -911,10 +991,10 @@ const styles = StyleSheet.create({
   harborAction: {position: 'absolute', alignSelf: 'center', bottom: 76},
   runControl: {position: 'absolute', left: 100, bottom: 111},
   streetControls: {position: 'absolute', right: 22, bottom: 14, alignItems: 'flex-end', gap: 7},
-  streetRow: {flexDirection: 'row', gap: 9, alignItems: 'center'},
+  streetAction: {minHeight: 70},
   loadout: {flexDirection: 'row', backgroundColor: '#102a33d9', borderRadius: 12, borderWidth: 1, borderColor: '#77a9b07c',
     padding: 3, gap: 2},
-  slot: {minWidth: 51, minHeight: 42, paddingHorizontal: 5, borderRadius: 7, gap: 1,
+  slot: {flex: 1, minHeight: 44, paddingHorizontal: 4, borderRadius: 7, gap: 1,
     justifyContent: 'center', alignItems: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent'},
   slotSelected: {backgroundColor: '#375056', borderBottomColor: MINT},
   slotText: {color: '#f3deee', fontSize: 9, fontWeight: '800', textTransform: 'uppercase'},
@@ -922,10 +1002,19 @@ const styles = StyleSheet.create({
   action: {minHeight: 48, paddingHorizontal: 17, borderRadius: 10, backgroundColor: PINK, borderBottomWidth: 3,
     borderColor: '#c365a1', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9},
   secondary: {backgroundColor: '#3b2a49', borderColor: '#695071', borderWidth: 1, borderBottomWidth: 2},
+  disabledAction: {opacity: 0.5},
   dimmed: {opacity: 0.70, transform: [{scale: 0.97}]},
   actionText: {color: INK, fontWeight: '900', fontSize: 13, textTransform: 'uppercase', letterSpacing: 0.55},
   secondaryText: {color: WHITE},
   shade: {...StyleSheet.absoluteFillObject, backgroundColor: '#100d1cbd', alignItems: 'center', justifyContent: 'center', padding: 12},
+  walletScreen: {...StyleSheet.absoluteFillObject, alignItems: 'center', paddingHorizontal: 20, paddingTop: 10},
+  walletContent: {flex: 1, width: '100%', maxWidth: 720, gap: 9},
+  walletBalance: {marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6},
+  walletBalanceText: {color: GOLD, fontSize: 17, fontWeight: '900', fontVariant: ['tabular-nums']},
+  walletScroll: {gap: 12, paddingBottom: 16},
+  walletCards: {flexDirection: 'row', flexWrap: 'wrap', gap: 10},
+  walletCard: {flexGrow: 1, flexBasis: 240, padding: 12, gap: 8, alignItems: 'flex-start', borderRadius: 12,
+    borderWidth: 1, borderColor: '#695071', backgroundColor: '#251b32'},
   panel: {borderColor: '#bb81bd', borderWidth: 1, borderRadius: 16, padding: 15, width: '100%', maxWidth: 575,
     maxHeight: '100%', gap: 9},
   panelHeader: {flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 2},

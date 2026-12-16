@@ -5,7 +5,7 @@ import {CAMPAIGN, MISSION_IDS, VEHICLE_IDS, VEHICLES, type MissionId, type Parki
 export type ActiveJob = {id: MissionId; attempt: number; checkpoint: number; remaining: number};
 type Receipt = {id: string; description: string; coins: number};
 export type OwnedPickup = Parking & {vehicle: VehicleId};
-export const AD_COINS = 40;
+export const AD_COINS = 100;
 export const AD_DAILY_LIMIT = 3;
 
 export type Progress = {
@@ -219,5 +219,7 @@ export function buyEngineUpgrade(progress: Progress): Progress {
   if (progress.engineLevel >= MAX_ENGINE_LEVEL || progress.cash < price) {
     return progress;
   }
-  return {...progress, cash: progress.cash - price, engineLevel: progress.engineLevel + 1};
+  const level = progress.engineLevel + 1;
+  return appendReceipt({...progress, engineLevel: level},
+    {id: 'engine-' + level, description: 'Engine upgrade Lv. ' + level, coins: -price});
 }

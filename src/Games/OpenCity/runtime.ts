@@ -61,7 +61,10 @@ export function selectCrowd(
       female = Math.min(perModel, count + 1);
     }
   }
-  visible.fill(false);
+  // Worklets Core shares arrays by index. Its array proxy omits methods such as fill and includes.
+  for (let index = 0; index < visible.length; index += 1) {
+    visible[index] = false;
+  }
   for (let side = 0; side < 2; side += 1) {
     const count = side === 0 ? male : female;
     for (let rank = 0; rank < count; rank += 1) {
@@ -78,7 +81,11 @@ export function selectCrowd(
     const count = side === 0 ? male : female;
     for (let rank = 0; rank < count; rank += 1) {
       const index = candidates[rank * 2 + side];
-      if (slots.includes(index)) {
+      let existingSlot = side;
+      while (existingSlot < slots.length && slots[existingSlot] !== index) {
+        existingSlot += 2;
+      }
+      if (existingSlot < slots.length) {
         continue;
       }
       for (let slot = side; slot < slots.length; slot += 2) {

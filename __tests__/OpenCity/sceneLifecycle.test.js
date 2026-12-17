@@ -3,6 +3,12 @@ import renderer, {act} from 'react-test-renderer';
 import CityScene from '../../src/Games/OpenCity/CityScene';
 import {OUTFITS} from '../../src/Games/OpenCity/outfits';
 
+jest.mock('../../src/assets/game/open-city/scene/city_expansion.glb', () => 1);
+jest.mock('../../src/assets/game/open-city/scene/flight_cape.glb', () => 2);
+jest.mock('../../src/assets/game/open-city/scene/player-npc-04.glb', () => 3);
+jest.mock('../../src/assets/game/open-city/scene/pedestrian-npc-01.glb', () => 4);
+jest.mock('../../src/assets/game/open-city/scene/pedestrian-npc-07.glb', () => 5);
+
 const mockModelMounted = jest.fn();
 const mockModelReleased = jest.fn();
 const mockWorkletEffect = jest.fn();
@@ -33,7 +39,7 @@ jest.mock('react-native-filament', () => {
         mockModelMounted();
         return () => mockModelReleased();
       }, []);
-      return mockHero && source.uri === 'open-city/hero.glb'
+      return mockHero && source === 3
         ? {state: 'loaded', asset: mockHero} : {state: 'loading'};
     },
   };
@@ -46,7 +52,7 @@ test('wearing an outfit updates the player clothes and accessories without repla
   const sunglasses = {id: 2};
   mockHero = {getFirstEntityByName: name => ({BaseHuman: body, Sunglasses: sunglasses})[name]};
   mockContext = {
-    renderableManager: {getMaterialInstanceAt: (entity, index) => entity === body && (index === 3 ? shirt : pants)},
+    renderableManager: {getMaterialInstanceAt: (entity, index) => entity === body && [undefined, shirt, pants][index]},
     scene: {addEntity: jest.fn(), removeEntity: jest.fn()},
   };
   const props = {

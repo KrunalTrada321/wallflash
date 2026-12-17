@@ -131,13 +131,6 @@ function RifleTrigger({trigger, orbit, pitch, tap}: {trigger: SharedValue<{held:
   );
 }
 
-function JumpButton({gesture}: {gesture: ReturnType<typeof Gesture.Pan>}) {
-  return <GestureDetector gesture={gesture}><Animated.View accessible accessibilityRole="button"
-    accessibilityLabel="Jump. Hold to fly with the jetpack" style={[styles.iconButton, styles.captionButton, styles.jumpButton]}>
-    <Ionicons name="arrow-up-outline" size={22} color={WHITE} /><Text style={styles.buttonCaption}>Jump</Text>
-  </Animated.View></GestureDetector>;
-}
-
 function loadProgress() {
   let graphics: Progress['graphics'] = 'balanced';
   try {
@@ -207,9 +200,6 @@ export default function OpenCityGame() {
   const steerLeft = useUIValue(0);
   const steerRight = useUIValue(0);
   const climb = useUIValue(0);
-  const jumpGesture = useMemo(() => Gesture.Pan().minDistance(0).shouldCancelWhenOutside(false)
-    .onBegin(() => {climb.value = 1;})
-    .onFinalize(() => {climb.value = 0;}), [climb]);
   const nitroRequest = useUIValue(0);
   const activateNitro = useCallback(() => {nitroRequest.value += 1;}, [nitroRequest]);
   const descend = useUIValue(0);
@@ -670,7 +660,7 @@ export default function OpenCityGame() {
       {showHud && (
         <>
           {hud.hurt && <View pointerEvents="none" style={styles.damageEdge} />}
-          <GameControls joystick={joystick} jumpGesture={jumpGesture} autoRun={autoRun} stopAutoRun={stopAutoRun} orbit={orbit} pitch={pitch} throttle={gas}
+          <GameControls joystick={joystick} autoRun={autoRun} stopAutoRun={stopAutoRun} orbit={orbit} pitch={pitch} throttle={gas}
             brake={brake} steerLeft={steerLeft} steerRight={steerRight} climb={climb} activateNitro={activateNitro}
             nitroSeconds={hud.nitroSeconds} nitro={hud.nitro} nitroReady={hud.nitro === 1 && hud.nitroSeconds === 0 && !hud.exitRequested}
             descend={descend} vehicleMode={currentVehicle.mode} walking={hud.walking} />
@@ -781,7 +771,6 @@ export default function OpenCityGame() {
                   label={running ? 'Stop continuous run' : 'Start continuous run'} onPress={toggleRun} marked={running} />
               </View>
               <View style={styles.streetControls} pointerEvents="box-none">
-                <JumpButton gesture={jumpGesture} />
                 <View style={styles.streetAction} pointerEvents="box-none">
                   {!inside && (weapon === 'gun' ? <RifleTrigger trigger={trigger} orbit={orbit} pitch={pitch} tap={() => sendStreetAction('attack')} /> :
                     <HudButton icon={WEAPON_ICON.fists} label="Punch" caption="Punch" onPress={() => sendStreetAction('attack')} marked primary />)}
@@ -1008,7 +997,6 @@ const styles = StyleSheet.create({
   iconButton: {minWidth: 46, minHeight: 46, borderRadius: 23, backgroundColor: '#112a32cc', borderColor: '#8cbdc47d',
     borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
   captionButton: {minWidth: 58, minHeight: 51, gap: 2, paddingHorizontal: 9},
-  jumpButton: {minWidth: 76},
   primaryControl: {minWidth: 70, minHeight: 70, borderRadius: 35, borderWidth: 2},
   buttonCaption: {fontSize: 10, fontWeight: '800', color: WHITE, textTransform: 'uppercase'},
   darkCaption: {color: INK},

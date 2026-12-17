@@ -15,7 +15,9 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "src/assets/game/open-city"
 RUNTIME = OUT / "runtime/open-city"
+SCENE_MODELS = OUT / "scene"
 CITY = json.loads((ROOT / "src/Games/OpenCity/waterfront.json").read_text(encoding="utf-8"))
+EXPANSION = json.loads((ROOT / "src/Games/OpenCity/expansion.json").read_text(encoding="utf-8"))
 SUPERCARS = json.loads((ROOT / "src/Games/OpenCity/supercars.json").read_text(encoding="utf-8"))
 
 BOX_FACES = (
@@ -113,7 +115,7 @@ class Mesh:
             [(0, bottom), (1, bottom), (1, top), (0, top)],
         )
 
-    def write(self, name, unlit=False, chunk_size=None, parts=None, copies=None):
+    def write(self, name, unlit=False, chunk_size=None, parts=None, copies=None, output=RUNTIME):
         binary = bytearray()
         views, accessors, materials, images, textures = [], [], [], [], []
         meshes = defaultdict(list)
@@ -248,7 +250,7 @@ class Mesh:
             gltf["extensionsUsed"] = extensions
         document = json.dumps(gltf, separators=(",", ":")).encode()
         document += b" " * (-len(document) % 4)
-        (RUNTIME / f"{name}.glb").write_bytes(
+        (output / f"{name}.glb").write_bytes(
             struct.pack("<4sII", b"glTF", 2, 28 + len(document) + len(binary))
             + struct.pack("<I4s", len(document), b"JSON") + document
             + struct.pack("<I4s", len(binary), b"BIN\0") + binary
@@ -1360,6 +1362,81 @@ def make_ripple():
     return mesh
 
 
+def make_city_expansion():
+    mesh = Mesh()
+    west, north, south = (CITY["bounds"][key] for key in ("west", "north", "south"))
+    extension = EXPANSION["westLimit"]
+    mesh.box((west + extension) / 2, -.30, (north + south) / 2, west - extension, .304, south - north, "#76866b", "grass")
+    for name in ("bridge", "island"):
+        bounds = EXPANSION[name]
+        left, right, top, bottom = (bounds[key] for key in ("west", "east", "north", "south"))
+        mesh.box((left + right) / 2, -.57, (top + bottom) / 2, right - left, .75, bottom - top,
+                 "#a09e91" if name == "bridge" else "#a7af7b", "tile" if name == "bridge" else "grass")
+
+    for route in EXPANSION["roads"]:
+        points = route["points"]
+        half = route["width"] / 2
+        y = .018 if route["id"] == "cedar-loop" else .195
+
+        def edge(index, offset, height):
+            point = points[index]
+            before = points[max(0, index - 1)]
+            after = points[min(len(points) - 1, index + 1)]
+            dx, dz = after["x"] - before["x"], after["z"] - before["z"]
+            scale = offset / math.hypot(dx, dz)
+            return point["x"] + dz * scale, height, point["z"] - dx * scale
+
+        for index in range(len(points) - 1):
+            for left, right, offset, color in ((-half, half, 0, "#4e5156"),
+                    (-half + .24, -half + .09, .005, "#eee7d3"), (half - .09, half - .24, .005, "#eee7d3")):
+                near, far = sorted((left, right))
+                mesh.face([edge(index, near, y + offset), edge(index + 1, near, y + offset),
+                           edge(index + 1, far, y + offset), edge(index, far, y + offset)], (0, 1, 0), color, "road")
+            start, end = points[index], points[index + 1]
+            length = math.hypot(end["x"] - start["x"], end["z"] - start["z"])
+            for offset in range(4, int(length) - 2, 6):
+                a, b = edge(index, -.10, y + .007), edge(index + 1, -.10, y + .007)
+                c, d = edge(index, .10, y + .007), edge(index + 1, .10, y + .007)
+
+                def along(first, last, distance):
+                    return tuple(p + (q - p) * distance / length for p, q in zip(first, last))
+
+                mesh.face([along(a, b, offset), along(a, b, offset + 2.8),
+                           along(c, d, offset + 2.8), along(c, d, offset)], (0, 1, 0), "#e9bf69")
+
+    rng = random.Random(618)
+    for z in range(north + 15, south - 15, 30):
+        broadleaf(mesh, rng.uniform(-500, -469), .005, z, rng.uniform(.85, 1.3), rng.uniform(0, math.tau))
+    for x in range(224, 308, 13):
+        for z in (91, 130):
+            palm(mesh, x, .18, z, rng.uniform(.86, 1.15), rng.uniform(0, math.tau))
+    for x in range(94, 183, 15):
+        for z in (104.6, 115.4):
+            mesh.box(x, .18, z, .15, .58, .15, "#768694", "metal")
+            mesh.box(x + 2, .64, z, 14.8, .12, .12, "#a1b1b6", "metal")
+    return mesh
+
+
+def make_flight_cape():
+    mesh = Mesh()
+    # Coordinates relative to the same model origin as the animated player.
+    rows = ((1.52, -.105, .27), (1.32, -.205, .28), (1.02, -.32, .32),
+            (.68, -.405, .37), (.39, -.46, .40))
+    points = []
+    for index, (y, z, width) in enumerate(rows):
+        points.append([(fraction * width, y + .095 * fraction * fraction * (index / 4) ** 2,
+                        z + .035 * math.cos(column * 2.3 + index * .46) + .045 * abs(fraction))
+                       for column, fraction in enumerate((-.98, -.66, -.33, 0, .33, .66, .98))])
+    colors = ("#bc2633", "#a11929", "#cf3343", "#a81f30", "#d83b48", "#b72736")
+    for row in range(len(points) - 1):
+        for column, color in enumerate(colors):
+            face = [points[row][column], points[row][column + 1],
+                    points[row + 1][column + 1], points[row + 1][column]]
+            mesh.face(face, (0, 0, -1), color)
+            mesh.face(face[::-1], (0, 0, 1), color, light=.86)
+    return mesh
+
+
 def make_cover(mesh):
     image = Image.new("RGB", (1200, 530))
     draw = ImageDraw.Draw(image)
@@ -1494,6 +1571,7 @@ def make_sounds():
 
 if __name__ == "__main__":
     RUNTIME.mkdir(parents=True, exist_ok=True)
+    SCENE_MODELS.mkdir(parents=True, exist_ok=True)
     city = make_city()
     city.write("city_block", chunk_size=112)
     make_checkpoint().write("checkpoint", unlit=True)
@@ -1510,6 +1588,8 @@ if __name__ == "__main__":
     make_helicopter().write("dispatch_helicopter")
     make_rotor().write("helicopter_rotor")
     make_ripple().write("ripple", unlit=True)
+    make_city_expansion().write("city_expansion", chunk_size=105, output=SCENE_MODELS)
+    make_flight_cape().write("flight_cape", unlit=True, output=SCENE_MODELS)
     for character in ("hero", "courier", "runner"):
         add_character_actions(character)
     make_cover(city)

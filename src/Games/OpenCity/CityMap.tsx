@@ -1,23 +1,27 @@
 import React, {memo, useMemo, useRef, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {Gesture, GestureDetector} from 'react-native-gesture-handler';
-import Animated, {runOnJS, useAnimatedStyle, useSharedValue} from 'react-native-reanimated';
+import Animated, {runOnJS, useAnimatedProps, useSharedValue} from 'react-native-reanimated';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Svg, {Circle, G, Line, Path, Polyline, Rect, Text as MapText} from 'react-native-svg';
 import type {GameHud} from './CityScene';
 import city from './waterfront.json';
 import highlands from './highlands.json';
+import expansion from './expansion.json';
 import {LANDMARKS, type Waypoint, type WorldPoint} from './navigation';
 import {AIR_PADS, CAMPAIGN, DEPOT, ISLAND, PUBLIC_HELIPAD, type MissionId} from './campaign';
 
 const {west, east, north, south} = city.bounds;
-const CITY_BOUNDS = {x: west - 7, z: north - 7, width: city.water.limitX - west + 14, height: south - north + 14};
+const CITY_BOUNDS = {x: expansion.westLimit - 7, z: north - 7,
+  width: expansion.eastLimit - expansion.westLimit + 14, height: south - north + 14};
 const MALL_BOUNDS = {x: city.harbor.mall.west - 3, z: city.harbor.mall.north - 3, width: 51, height: 28};
 const MALL_WIDTH = city.harbor.mall.east - city.harbor.mall.west;
 const MALL_DEPTH = city.harbor.mall.south - city.harbor.mall.north;
 type MapBounds = typeof CITY_BOUNDS;
 export type MapViewport = {scale: number; x: number; y: number};
 type MissionMarker = Waypoint & {id: MissionId; locked: boolean; completed: boolean; reward: number; record?: number; medal: boolean};
+const AnimatedMapGroup = Animated.createAnimatedComponent(G<{matrix?: number[]}>);
+const MAX_ZOOM = 8;
 const roadEnd = 75;
 const roads = [
   ...city.streetsX.map(x => `M ${x} ${north} V ${city.coast.startZ}`),
@@ -39,11 +43,18 @@ const VEHICLE_PLACES: Waypoint[] = [
   {x: 81, z: 55, id: 'dock', name: 'Ferry docks', icon: 'boat-outline'},
 ];
 const INTERIOR_PLACES: Waypoint[] = city.harbor.activities;
+const extensionRoads = expansion.roads.map(road => ({...road, line: road.points.map(({x, z}) => `${x},${z}`).join(' ')}));
 
 const Streets = memo(function Streets({full}: {full: boolean}) {
   return (
     <>
       <Rect x={west} y={north} width={east - west} height={south - north} fill="#233c3b" />
+      <Rect x={expansion.westLimit} y={north} width={west - expansion.westLimit} height={south - north} fill="#3a5346" />
+      <Rect x={expansion.bridge.west} y={expansion.bridge.north}
+        width={expansion.bridge.east - expansion.bridge.west} height={expansion.bridge.south - expansion.bridge.north} fill="#9b9e91" />
+      <Rect x={expansion.island.west} y={expansion.island.north}
+        width={expansion.island.east - expansion.island.west} height={expansion.island.south - expansion.island.north}
+        fill="#526846" stroke="#9ba883" strokeWidth={1.2} />
       {relief.map((path, i) => <Path key={i} d={path} fill="#78926a" fillOpacity={0.18 + i * 0.15} />)}
       {city.districts.map(district => (
         <Rect key={district.name} x={district.minX} y={district.minZ}
@@ -73,6 +84,13 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
         <Polyline key={road.id} points={road.points.map(({x, z}) => `${x},${z}`).join(' ')}
           fill="none" stroke="#8d927d" strokeWidth={road.width} strokeLinejoin="round" />
       ))}
+      {extensionRoads.map(road => (
+        <G key={road.id}>
+          <Polyline points={road.line} fill="none" stroke="#203635" strokeWidth={road.width + 2} strokeLinejoin="round" />
+          <Polyline points={road.line} fill="none" stroke="#718281" strokeWidth={road.width} strokeLinejoin="round" />
+          <Polyline points={road.line} fill="none" stroke="#dbcc98" strokeWidth={0.75} strokeDasharray="3 4" />
+        </G>
+      ))}
       <Path d={glassBlocks} fill="#45646b" stroke="#203637" strokeWidth={0.65} />
       <Path d={masonryBlocks} fill="#52645c" stroke="#203637" strokeWidth={0.65} />
       <Rect x={city.harbor.mall.west} y={city.harbor.mall.north} width={MALL_WIDTH}
@@ -93,25 +111,24 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
           ))}
           <MapText x={106} y={-8} textAnchor="middle" fontSize={5.5} letterSpacing={1.3} fill="#a3cad0"
             rotation={90} origin="106, -8">WATERFRONT</MapText>
+          <MapText x={-483} y={-28} textAnchor="middle" fontSize={9} fontWeight="700" fill="#d9efd0">Cedar Loop</MapText>
+          <MapText x={258} y={118} textAnchor="middle" fontSize={9} fontWeight="700" fill="#d9efd0">Eastbreak Island</MapText>
         </>
       )}
     </>
   );
 });
 
-function CityPlan({hud, full = false, indoor = false, destination, path, missions}: {
+const CityLayers = memo(function CityLayers({hud, full = false, indoor = false, destination, path, missions}: {
   hud: GameHud; full?: boolean; indoor?: boolean; destination: Waypoint | null; path: WorldPoint[];
   missions: MissionMarker[];
 }) {
   const bounds = indoor ? MALL_BOUNDS : CITY_BOUNDS;
-  const viewBox = full
-    ? `${bounds.x} ${bounds.z} ${bounds.width} ${bounds.height}`
-    : hud.walking ? `${hud.x - 54} ${hud.z - 40} 108 80` : `${hud.x - 77} ${hud.z - 57} 154 114`;
   const marker = indoor ? 0.23 : 1;
   const end = path[path.length - 1] || destination;
   const upper = hud.upperFloor;
   return (
-    <Svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio={full ? 'xMidYMid meet' : 'xMidYMid slice'}>
+    <>
       {indoor ? (
         <G>
           <Rect x={bounds.x} y={bounds.z} width={bounds.width} height={bounds.height} fill="#142833" />
@@ -135,7 +152,6 @@ function CityPlan({hud, full = false, indoor = false, destination, path, mission
         </G>
       ) : (
         <>
-          <Rect x={west - 110} y={north - 100} width={east - west + 220} height={south - north + 200} fill="#153943" />
           <Streets full={full} />
         </>
       )}
@@ -162,19 +178,23 @@ function CityPlan({hud, full = false, indoor = false, destination, path, mission
         <Circle r={5.4} fill="#172c32" opacity={0.9} />
         <Path d="M 0 -4.4 L 3.35 3.35 L 0 2 L -3.35 3.35 Z" fill="#f6fff7" />
       </G>
-    </Svg>
+    </>
   );
-}
+});
 
 type MapData = {hud: GameHud; destination: Waypoint | null; path: WorldPoint[]; missions: MissionMarker[]};
 
 export function Minimap({hud, destination, path, missions, open}: MapData & {open: () => void}) {
+  const indoor = hud.insideMall;
+  const viewBox = indoor ? `${MALL_BOUNDS.x} ${MALL_BOUNDS.z} ${MALL_BOUNDS.width} ${MALL_BOUNDS.height}`
+    : hud.walking ? `${hud.x - 83} ${hud.z - 40} 166 80` : `${hud.x - 117} ${hud.z - 57} 234 114`;
   return (
     <Pressable onPress={open} accessibilityRole="button" accessibilityLabel="Open full city map"
       style={({pressed}) => [styles.mini, pressed && styles.pressed]}>
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <CityPlan hud={hud} full={hud.insideMall} indoor={hud.insideMall} destination={destination} path={path}
-          missions={missions} />
+        <Svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio={indoor ? 'xMidYMid meet' : 'xMidYMid slice'}>
+          <CityLayers hud={hud} full={indoor} indoor={indoor} destination={destination} path={path} missions={missions} />
+        </Svg>
       </View>
       <Text style={styles.north}>N</Text>
       <View style={styles.expand}><Ionicons name="expand-outline" color="#e8f8ee" size={14} /></View>
@@ -219,7 +239,13 @@ export function FullCityMap({hud, destination, path, missions, close, select, cl
   const y = useSharedValue(savedView && !indoor ? savedView.y : 0);
   const lastPinch = useSharedValue(1);
   const pinching = useSharedValue(false);
-  const camera = useAnimatedStyle(() => ({transform: [{translateX: x.value}, {translateY: y.value}, {scale: scale.value}]}));
+  // Transform SVG coordinates in the native canvas so zoom redraws the paths at screen resolution.
+  const camera = useAnimatedProps(() => {
+    const pixelsPerMetre = fit * scale.value;
+    return {matrix: [pixelsPerMetre, 0, 0, pixelsPerMetre,
+      view.width / 2 + x.value - (bounds.x + bounds.width / 2) * pixelsPerMetre,
+      view.height / 2 + y.value - (bounds.z + bounds.height / 2) * pixelsPerMetre]};
+  });
 
   const gesture = useMemo(() => {
     const pan = Gesture.Pan().maxPointers(1).minDistance(7).onChange(event => {
@@ -233,7 +259,7 @@ export function FullCityMap({hud, destination, path, missions, close, select, cl
       pinching.value = true;
       lastPinch.value = 1;
     }).onUpdate(event => {
-      const next = Math.max(1, Math.min(4.8, scale.value * event.scale / lastPinch.value));
+      const next = Math.max(1, Math.min(MAX_ZOOM, scale.value * event.scale / lastPinch.value));
       lastPinch.value = event.scale;
       const ratio = next / scale.value;
       const fx = event.focalX - view.width / 2;
@@ -249,7 +275,7 @@ export function FullCityMap({hud, destination, path, missions, close, select, cl
       if (!success || pinching.value) return;
       const mapX = bounds.x + bounds.width / 2 + (event.x - view.width / 2 - x.value) / (fit * scale.value);
       const mapZ = bounds.z + bounds.height / 2 + (event.y - view.height / 2 - y.value) / (fit * scale.value);
-      if (mapX < west || mapX > bounds.x + bounds.width || mapZ < north || mapZ > south) return;
+      if (mapX < bounds.x || mapX > bounds.x + bounds.width || mapZ < bounds.z || mapZ > bounds.z + bounds.height) return;
       let nearest = null as Waypoint | null;
       let distance = 14 / (fit * scale.value);
       for (const place of markerPoints) {
@@ -276,7 +302,7 @@ export function FullCityMap({hud, destination, path, missions, close, select, cl
   }
 
   function zoom(factor: number) {
-    const next = Math.min(4.8, Math.max(1, scale.value * factor));
+    const next = Math.min(MAX_ZOOM, Math.max(1, scale.value * factor));
     const ratio = next / scale.value;
     moveCamera({scale: next, x: x.value * ratio, y: y.value * ratio});
   }
@@ -303,7 +329,7 @@ export function FullCityMap({hud, destination, path, missions, close, select, cl
             const {width: nextWidth, height: nextHeight} = event.nativeEvent.layout;
             if (!positioned.current && !savedView && !indoor && nextWidth > 0 && nextHeight > 0) {
               const fitted = Math.min(nextWidth / bounds.width, nextHeight / bounds.height);
-              const initialZoom = 1.55;
+              const initialZoom = Math.max(1, Math.min(MAX_ZOOM, nextWidth * .94 / (bounds.width * fitted)));
               scale.value = initialZoom;
               x.value = boundPan((bounds.x + bounds.width / 2 - hud.x) * fitted * initialZoom,
                 nextWidth, bounds.width * fitted, initialZoom);
@@ -315,10 +341,13 @@ export function FullCityMap({hud, destination, path, missions, close, select, cl
             setView(current => current.width === nextWidth && current.height === nextHeight ? current : {width: nextWidth, height: nextHeight});
           }}>
             {view.width > 0 && (
-              <Animated.View pointerEvents="none" style={[styles.mapCanvas, {width, height,
-                left: (view.width - width) / 2, top: (view.height - height) / 2}, camera]}>
-                <CityPlan hud={hud} full indoor={indoor} destination={destination} missions={missions} path={path} />
-              </Animated.View>
+              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                <Svg width="100%" height="100%">
+                  <AnimatedMapGroup animatedProps={camera}>
+                    <CityLayers hud={hud} full indoor={indoor} destination={destination} missions={missions} path={path} />
+                  </AnimatedMapGroup>
+                </Svg>
+              </View>
             )}
           </View>
         </GestureDetector>
@@ -377,20 +406,19 @@ function Legend({color, label}: {color: string; label: string}) {
 }
 
 const styles = StyleSheet.create({
-  mini: {width: 112, height: 80, backgroundColor: '#153943', borderColor: '#dcadd978',
+  mini: {width: 174, height: 84, backgroundColor: '#153943', borderColor: '#dcadd978',
     borderWidth: 1, borderRadius: 12, overflow: 'hidden'},
   pressed: {opacity: 0.8},
   north: {position: 'absolute', left: 6, top: 4, fontSize: 10, color: '#eff8ee', fontWeight: '900',
     textShadowColor: '#142124', textShadowRadius: 4, textShadowOffset: {width: 0, height: 1}},
   expand: {position: 'absolute', bottom: 4, right: 4, padding: 4, borderRadius: 5, backgroundColor: '#102629e8'},
-  full: {...StyleSheet.absoluteFillObject, backgroundColor: '#112326', paddingHorizontal: 20, paddingVertical: 10, gap: 7},
+  full: {...StyleSheet.absoluteFillObject, backgroundColor: '#112326', paddingHorizontal: 10, paddingVertical: 8, gap: 6},
   heading: {flexDirection: 'row', alignItems: 'center', gap: 11},
   close: {width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#28424a'},
   title: {color: '#eff8ee', fontSize: 24, fontWeight: '800', flex: 1},
   mapBody: {flex: 1, flexDirection: 'row', gap: 7},
   plan: {flex: 1, backgroundColor: '#153943', borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: '#39585e'},
-  mapCanvas: {position: 'absolute'},
-  zoom: {justifyContent: 'center', gap: 5},
+  zoom: {position: 'absolute', right: 9, top: 9, gap: 5},
   destinations: {flexDirection: 'row', gap: 7, justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap'},
   markerList: {flex: 1},
   markerContent: {gap: 6},

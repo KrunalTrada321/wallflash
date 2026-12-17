@@ -1,5 +1,6 @@
 import city from './waterfront.json';
 import highlands from './highlands.json';
+import expansion from './expansion.json';
 import {BIKES, type BikeId} from './bikes';
 
 export type Point = {x: number; z: number};
@@ -105,5 +106,9 @@ export function missionUnlocked(id: MissionId, completed: readonly MissionId[]) 
 
 export function isIsland(x: number, z: number) {
   'worklet';
-  return x >= ISLAND.west && x <= ISLAND.east && z >= ISLAND.north && z <= ISLAND.south;
+  const island = expansion.island;
+  const bridge = expansion.bridge;
+  return x >= ISLAND.west && x <= ISLAND.east && z >= ISLAND.north && z <= ISLAND.south ||
+    x >= island.west && x <= island.east && z >= island.north && z <= island.south ||
+    x >= bridge.west && x <= bridge.east && z >= bridge.north && z <= bridge.south;
 }

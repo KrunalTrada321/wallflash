@@ -25,6 +25,7 @@ import {
 import {createPeople, updatePerson} from '../../src/Games/OpenCity/streetLife';
 import {findStreetRoute, LANDMARKS} from '../../src/Games/OpenCity/navigation';
 import highlands from '../../src/Games/OpenCity/highlands.json';
+import expansion from '../../src/Games/OpenCity/expansion.json';
 import {CAMPAIGN} from '../../src/Games/OpenCity/campaign';
 import city from '../../src/Games/OpenCity/waterfront.json';
 
@@ -55,6 +56,30 @@ test('older saves keep their coin balance and receive the original outfit', () =
   });
 });
 const location = {x: -24, z: 57.8, yaw: 0, walking: true, vehicle: 'ferrari', altitude: 0};
+
+test('the city routes, ground collision and saved locations include both extensions', () => {
+  const west = expansion.waypoints[0];
+  const east = expansion.waypoints[1];
+  expect(freeSpace(west.x, west.z, 1.2)).toBe(true);
+  expect(freeSpace(130, 110, 1.2)).toBe(true);
+  expect(freeSpace(130, 96, 1.2)).toBe(false);
+  expect(groundHeight(east.x, east.z)).toBe(0.18);
+  expect(decodeLocation(JSON.stringify({...location, x: east.x, z: east.z}))).toMatchObject({x: east.x, z: east.z});
+  const route = findStreetRoute({x: -384, z: -110}, east, false, false);
+  expect(route.some(point => point.x > 84 && point.x < 184 && point.z === 110)).toBe(true);
+  expect(route.at(-1)).toEqual(east);
+});
+
+test('holding ascent allows forward and sideways flight over the waterfront', () => {
+  const world = createWorld();
+  Object.assign(world, {heroX: 70, heroZ: 110, heroYaw: Math.PI / 2, walkingYaw: Math.PI / 2, lift: 8});
+  for (let frame = 0; frame < 180; frame += 1) stepWorld(world, 0, 1, 0, 0, 0, 0, false, 0, true);
+  expect(world.heroX).toBeGreaterThan(94);
+  expect(world.swimming).toBe(false);
+  const z = world.heroZ;
+  for (let frame = 0; frame < 90; frame += 1) stepWorld(world, 1, 0, 0, 0, 0, 0, false, 0, true);
+  expect(world.heroZ).toBeGreaterThan(z + 9);
+});
 
 test('calling a bike from the coast places it near the player and keeps the player on foot', () => {
   const world = createWorld();

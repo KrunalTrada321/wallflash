@@ -62,9 +62,11 @@ import {
 } from './streetLife';
 
 const CITY_MODEL = {uri: 'open-city/city_block.glb'};
-const COURIER_MODEL = {uri: 'open-city/courier.glb'};
-const HERO_MODEL = {uri: 'open-city/hero.glb'};
-const RUNNER_MODEL = {uri: 'open-city/runner.glb'};
+const EXPANSION_MODEL: number = require('../../assets/game/open-city/scene/city_expansion.glb');
+const FLIGHT_CAPE_MODEL: number = require('../../assets/game/open-city/scene/flight_cape.glb');
+const COURIER_MODEL: number = require('../../assets/game/open-city/scene/pedestrian-npc-01.glb');
+const HERO_MODEL: number = require('../../assets/game/open-city/scene/player-npc-04.glb');
+const RUNNER_MODEL: number = require('../../assets/game/open-city/scene/pedestrian-npc-07.glb');
 const CAR_MODEL = {uri: 'open-city/car.glb'};
 const CHECKPOINT_MODEL = {uri: 'open-city/checkpoint.glb'};
 const FLEET_MODEL = {uri: 'open-city/supercar_fleet.glb'};
@@ -113,7 +115,7 @@ const REALME_REDUCED_RESOLUTION: DynamicResolutionOptions = {
   ...REALME_RESOLUTION, maxScale: [0.54, 0.54],
 };
 let nextSceneId = 0;
-export const CITY_ASSET_COUNT = 19;
+export const CITY_ASSET_COUNT = 20;
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
 export type JobCommand = {serial: number; id: MissionId | null; attempt: number; checkpoint: number; remaining: number;
   resume?: boolean; harborStage?: HarborStage};
@@ -325,6 +327,7 @@ function createDrawState(world: World) {
     jumpTime: 0,
     jumpHeld: false,
     jumpHoldTime: 0,
+    capeVisible: false,
     attackCooldown: 0,
     hitTime: 0,
     knockdownTime: 0,
@@ -398,6 +401,8 @@ function SceneContent(props: SceneProps & {limitDetail: boolean; onDetailChange:
   const lighting = CITY_LIGHTING[dayPhase];
   const {camera, view, scene, transformManager, renderableManager, nameComponentManager} = useFilamentContext();
   const cityModel = useModel(CITY_MODEL);
+  const expansionModel = useModel(EXPANSION_MODEL);
+  const capeModel = useModel(FLIGHT_CAPE_MODEL, {addToScene: false});
   const heroModel = useModel(HERO_MODEL, {shouldReleaseSourceData: false});
   const couriers = useModel(COURIER_MODEL, PEDESTRIAN_INSTANCES);
   const runners = useModel(RUNNER_MODEL, PEDESTRIAN_INSTANCES);
@@ -424,6 +429,9 @@ function SceneContent(props: SceneProps & {limitDetail: boolean; onDetailChange:
   const rotor = useModel(ROTOR_MODEL, HELICOPTER_INSTANCES);
   const rippleModel = useModel(RIPPLE_MODEL);
   const cityAsset = cityModel.state === 'loaded' ? cityModel.asset : undefined;
+  const expansionAsset = expansionModel.state === 'loaded' ? expansionModel.asset : undefined;
+  const capeAsset = capeModel.state === 'loaded' ? capeModel.asset : undefined;
+  const capeEntity = capeModel.state === 'loaded' ? capeModel.rootEntity : undefined;
   const carAsset = car.state === 'loaded' ? car.asset : undefined;
   const courierAsset = couriers.state === 'loaded' ? couriers.asset : undefined;
   const runnerAsset = runners.state === 'loaded' ? runners.asset : undefined;
@@ -434,9 +442,9 @@ function SceneContent(props: SceneProps & {limitDetail: boolean; onDetailChange:
     if (!heroAsset) return;
     const body = heroAsset.getFirstEntityByName('BaseHuman');
     if (body) {
-      // The bundled hero mesh uses primitives 3 and 4 for the shirt and trousers.
-      renderableManager.getMaterialInstanceAt(body, 3).setFloat4Parameter('baseColorFactor', shirt);
-      renderableManager.getMaterialInstanceAt(body, 4).setFloat4Parameter('baseColorFactor', pants);
+      // Keep these primitive slots in sync with the character rigging script.
+      renderableManager.getMaterialInstanceAt(body, 1).setFloat4Parameter('baseColorFactor', shirt);
+      renderableManager.getMaterialInstanceAt(body, 2).setFloat4Parameter('baseColorFactor', pants);
     }
     for (const name of ['Sunglasses', 'Gold curb chain']) {
       const entity = heroAsset.getFirstEntityByName(name);
@@ -499,7 +507,7 @@ function SceneContent(props: SceneProps & {limitDetail: boolean; onDetailChange:
     if (parkedBikes.some(entity => !entity)) return undefined;
     return [...fleetRigs.traffic.map(rig => rig.entity), helicopterParts.trainer, ...parkedBikes as Entity[]];
   }, [bikeAsset, fleetRigs, helicopterParts]);
-  const assetsLoaded = [bikeAsset, cityAsset, carAsset, courierAsset, runnerAsset, heroAsset, markerEntity,
+  const assetsLoaded = [bikeAsset, cityAsset, expansionAsset, carAsset, courierAsset, runnerAsset, heroAsset, markerEntity,
     fleetAsset, flameAsset, gunEntity, traceEntity, flashEntity, rippleEntity, ringEntity,
     scooterEntity, pickupEntity, boatEntity, helicopterAsset, rotorAsset].filter(Boolean).length;
   const {onAssetsLoaded} = props;
@@ -559,7 +567,7 @@ function SceneContent(props: SceneProps & {limitDetail: boolean; onDetailChange:
 
   const renderFrame = useCallback(({timeSinceLastFrame}: FrameInfo) => {
     'worklet';
-    if (!cityAsset || !characterSet || !vehicleEntities || !fleetRigs || !flames || !markerEntity ||
+    if (!cityAsset || !expansionAsset || !characterSet || !vehicleEntities || !fleetRigs || !flames || !markerEntity ||
       !trafficEntities || !helicopterParts || !traceEntity || !flashEntity ||
       !rippleEntity || !gunEntity || !ringEntity) {
       return;
@@ -795,7 +803,7 @@ function SceneContent(props: SceneProps & {limitDetail: boolean; onDetailChange:
     const focusX = world.walking ? heroX : carX;
     const focusZ = world.walking ? heroZ : carZ;
     const insideMall = world.walking && world.lift < 4 && isInsideGalleria(world.heroX, world.heroZ);
-    const drawnWeapon = world.walking && !world.swimming && !insideMall ? weapon : 'fists';
+    const drawnWeapon = world.walking && !world.swimming && !insideMall && !flying ? weapon : 'fists';
     const bodyYaw = drawnWeapon === 'gun' ? world.walkingYaw + orbitAngle : heroYaw;
     const roll = !world.walking && isBike(world.vehicle) ? bikeTelemetry(world.vehicle, world.speed, world.steering).lean : !world.walking && vehicleMode === 'road' ? world.steering * Math.min(0.045, Math.abs(world.speed) * 0.002) : 0;
     const upperFloor = insideMall && galleriaHeight(world.heroX, world.heroZ) > 1.45;
@@ -836,6 +844,15 @@ function SceneContent(props: SceneProps & {limitDetail: boolean; onDetailChange:
         }
       }
       previous.renderedWalking = world.walking;
+      if (capeAsset && capeEntity) {
+        if (flying) {
+          transformManager.setTransform(capeEntity, transformManager.getTransform(hero.entity));
+          if (!previous.capeVisible) scene.addAssetEntities(capeAsset);
+        } else if (previous.capeVisible) {
+          scene.removeAssetEntities(capeAsset);
+        }
+        previous.capeVisible = flying;
+      }
       const ridingBike = !world.walking && isBike(world.vehicle) ? world.vehicle : '';
       if (bikeParts) {
         if (previous.visibleBikeRider !== ridingBike) {
@@ -1196,7 +1213,7 @@ function SceneContent(props: SceneProps & {limitDetail: boolean; onDetailChange:
     const backZ = -Math.cos(previous.cameraYaw);
     const grounded = world.swimming ? city.water.surface : world.walking ? heroFloor : carFloor;
     const armed = drawnWeapon !== 'fists';
-    const radius = world.walking ? (insideMall ? 3.35 : armed ? 4.05 : 5.2) + sprintBlend * 0.55 :
+    const radius = world.walking ? (insideMall ? 3.35 : flying ? 6.6 : armed ? 4.05 : 5.2) + sprintBlend * 0.55 :
       7.2 + Math.min(2.4, Math.abs(world.speed) * 0.041);
     const neutralElevation = armed ? 0.19 : world.walking ? 0.37 : 0.43;
     const elevation = Math.max(-0.11, Math.min(1.31, neutralElevation - previous.cameraPitch));
@@ -1292,7 +1309,7 @@ function SceneContent(props: SceneProps & {limitDetail: boolean; onDetailChange:
         upperFloor,
       });
     }
-  }, [bikeParts, scooterEntity, cityAsset, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
+  }, [bikeParts, scooterEntity, cityAsset, expansionAsset, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
     props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, limitDetail, reportDetail, resetFrame,
     jobCommand, vehicleCommand, availableJobs, interaction, stick, orbit, pitch, autoRun, throttle, brake, steerLeft, steerRight,
     climb, nitroRequest, descend, trigger, engineLevel, transformManager, publish]);

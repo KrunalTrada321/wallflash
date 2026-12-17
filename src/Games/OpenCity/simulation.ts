@@ -1,5 +1,6 @@
 import city from './waterfront.json';
 import highlands from './highlands.json';
+import expansion from './expansion.json';
 import {BIKES, isBike} from './bikes';
 import type {SavedLocation} from './progress';
 import {AIR_PADS, CAMPAIGN, isIsland, LANDING_PADS, VEHICLES, WATER_DOCKS, type MissionId, type Parking, type VehicleId} from './campaign';
@@ -46,9 +47,9 @@ const roadPickups: Parking[] = [
   {...city.parking, yaw: HALF_PI}, {...city.harbor.bay, yaw: 0},
   {x: 77, z: 55, yaw: 0}, {x: -72, z: 55, yaw: HALF_PI},
   ...city.streetsX.flatMap(x => city.streetsZ.map(z => ({x: x + 2.8, z: z + 11, yaw: 0}))),
-  ...[city.coast.road, ...highlands.roads.map(road => road.points)].flatMap(points =>
+  ...[city.coast.road, ...highlands.roads.map(road => road.points), ...expansion.roads.map(road => road.points)].flatMap(points =>
     points.flatMap((point, index) => {
-      if (index % 4 !== 0 || index === points.length - 1) return [];
+      if (index % (points.length < 20 ? 1 : 4) !== 0 || index === points.length - 1) return [];
       const next = points[index + 1];
       const yaw = Math.atan2(next.x - point.x, next.z - point.z);
       return [{x: point.x + Math.cos(yaw) * 2.6, z: point.z - Math.sin(yaw) * 2.6, yaw}];
@@ -159,11 +160,14 @@ export function interactHarbor(world: World) {
 
 export function freeSpace(x: number, z: number, radius: number, allowWater = false) {
   'worklet';
-  const {west, east, north, south} = city.bounds;
-  if (x - radius < west + 1 || x + radius > (allowWater ? city.water.limitX : east)
+  const {east, north, south} = city.bounds;
+  if (x - radius < expansion.westLimit + 1 || x + radius > expansion.eastLimit
     || z - radius < north + 1 || z + radius > south - 1) {
     return false;
   }
+  if (!allowWater && x + radius > east &&
+    (!isIsland(x + radius, z - radius) || !isIsland(x + radius, z + radius) ||
+      x - radius > east && (!isIsland(x - radius, z - radius) || !isIsland(x - radius, z + radius)))) return false;
   const buildings = nearbyBuildings(x, z);
   for (const building of buildings || []) {
     if (
@@ -365,7 +369,7 @@ function heroFits(world: World, x: number, z: number, traffic: readonly TrafficP
   }
   if (world.lift > 1.4) {
     const elevation = groundHeight(world.heroX, world.heroZ) + world.lift;
-    return x > city.bounds.west + 1 && x < city.water.limitX && z > city.bounds.north + 1 &&
+    return x > expansion.westLimit + 1 && x < expansion.eastLimit && z > city.bounds.north + 1 &&
       z < city.bounds.south - 1 && cameraClearance(x, elevation + 0.65, z);
   }
   const dx = x - world.carX;
@@ -434,7 +438,7 @@ function exitVehicle(world: World) {
     for (const side of [1, -1]) {
       const x = world.carX + Math.cos(world.carYaw) * side * 1.9;
       const z = world.carZ - Math.sin(world.carYaw) * side * 1.9;
-      if (x > city.bounds.west + 1 && x < city.water.limitX && z > city.bounds.north + 1 &&
+      if (x > expansion.westLimit + 1 && x < expansion.eastLimit && z > city.bounds.north + 1 &&
         z < city.bounds.south - 1 && cameraClearance(x, altitude + 0.65, z)) {
         exitX = x;
         exitZ = z;
@@ -820,7 +824,7 @@ function driveSpecialVehicle(world: World, steer: number, gas: number, brake: nu
   let speed = approach(world.speed, target, (airborne ? 13 : 9) * dt);
   const x = world.carX + Math.sin(yaw) * speed * dt;
   const z = world.carZ + Math.cos(yaw) * speed * dt;
-  const {west, east, north, south} = city.bounds;
+  const {east, north, south} = city.bounds;
   if (airborne) {
     let onPad = false;
     for (const pad of LANDING_PADS) {
@@ -830,14 +834,14 @@ function driveSpecialVehicle(world: World, steer: number, gas: number, brake: nu
     const clearance = onPad ? 0 : 5.5;
     if (lift > 0) world.altitude = Math.min(62, world.altitude + lift);
     if (lift < 0) world.altitude = Math.max(Math.min(world.altitude, clearance), world.altitude + lift);
-    if (world.altitude > 1.65 && x > west + 3 && x < city.water.limitX - 2 && z > north + 3 && z < south - 3 &&
+    if (world.altitude > 1.65 && x > expansion.westLimit + 3 && x < expansion.eastLimit - 2 && z > north + 3 && z < south - 3 &&
       cameraClearance(x, Math.max(0.18, groundHeight(world.carX, world.carZ)) + world.altitude + 0.4, z)) {
       world.carX = x;
       world.carZ = z;
     } else {
       speed = 0;
     }
-  } else if (x > east + 1.3 && x < city.water.limitX - 1.2 && z > north + 2 && z < south - 2 && !isIsland(x, z)) {
+  } else if (x > east + 1.3 && x < expansion.eastLimit - 1.2 && z > north + 2 && z < south - 2 && !isIsland(x, z)) {
     world.carX = x;
     world.carZ = z;
   } else {

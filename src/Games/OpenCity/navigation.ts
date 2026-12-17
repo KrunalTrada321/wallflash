@@ -1,5 +1,6 @@
 import city from './waterfront.json';
 import highlands from './highlands.json';
+import expansion from './expansion.json';
 import {freeSpace, type HarborStage} from './simulation';
 
 export type WorldPoint = {x: number; z: number};
@@ -13,6 +14,7 @@ export const LANDMARKS: readonly Waypoint[] = [
   {x: 28, z: 24, id: 'park', name: 'Harbor Park', icon: 'leaf-outline'},
   {x: 49, z: 412, id: 'south-beach', name: 'South Beach', icon: 'sunny-outline'},
   ...highlands.waypoints,
+  ...expansion.waypoints,
 ];
 
 export function harborWaypoint(stage: HarborStage, walking: boolean, inside: boolean): Waypoint | null {
@@ -60,7 +62,7 @@ function graph(): Graph {
     if (a + streetsX.length < nodes.length) neighbours.push(a + streetsX.length);
     for (const b of neighbours) connect(a, b);
   }
-  for (const route of [city.coast.road, ...highlands.roads.map(road => road.points)]) {
+  for (const route of [city.coast.road, ...highlands.roads.map(road => road.points), ...expansion.roads.map(road => road.points)]) {
     let last = -1;
     for (const point of route) {
       let next = nodes.findIndex(node => distance(node, point) === 0);

@@ -1,14 +1,72 @@
-jest.mock('react-native-mmkv', () => ({MMKV: jest.fn()}));
+jest.mock('react-native-mmkv', () => ({
+  MMKV: jest.fn(() => {
+    const values = new Map();
+    const listeners = new Set();
+    return {
+      getString: key => values.get(key),
+      set: (key, value) => {
+        values.set(key, value);
+        listeners.forEach(listener => listener(key));
+      },
+      addOnValueChangedListener: listener => {
+        listeners.add(listener);
+        return {remove: () => listeners.delete(listener)};
+      },
+    };
+  }),
+}));
 
-import {createWorld, freeSpace, groundHeight, jump, restoreLocation, startCampaign, stepWorld, pointClearOfVehicles, startDelivery, toggleVehicle} from '../../src/Games/OpenCity/simulation';
-import {buyEngineUpgrade, creditRewardedAd, decodeLocation, decodeProgress, initialProgress} from '../../src/Games/OpenCity/progress';
+import {createWorld, dispatchVehicle, freeSpace, groundHeight, jump, restoreLocation, startCampaign, stepWorld, pointClearOfVehicles, startDelivery, toggleVehicle} from '../../src/Games/OpenCity/simulation';
+import {
+  buyEngineUpgrade, creditRewardedAd, decodeLocation, decodeProgress, equipOutfit, initialProgress,
+  purchaseOutfit, readProgress, saveProgress, watchProgress,
+} from '../../src/Games/OpenCity/progress';
+
 import {createPeople, updatePerson} from '../../src/Games/OpenCity/streetLife';
 import {findStreetRoute, LANDMARKS} from '../../src/Games/OpenCity/navigation';
 import highlands from '../../src/Games/OpenCity/highlands.json';
 import {CAMPAIGN} from '../../src/Games/OpenCity/campaign';
 import city from '../../src/Games/OpenCity/waterfront.json';
 
+test('reopening the wallet restores earned coins, purchased outfits and the equipped outfit', () => {
+  const first = creditRewardedAd(initialProgress, '2026-12-17', 'ad-1');
+  const earned = creditRewardedAd(first, '2026-12-17', 'ad-2');
+  expect(equipOutfit(earned, 'track')).toBe(earned);
+  const bought = purchaseOutfit(earned, 'track');
+  expect(purchaseOutfit(bought, 'track')).toBe(bought);
+  const updateWallet = jest.fn();
+  const subscription = watchProgress(updateWallet, 'balanced');
+  saveProgress(equipOutfit(bought, 'track'));
+  subscription.remove();
+
+  const restored = readProgress();
+  expect(restored.cash).toBe(100);
+  expect(restored.ownedOutfits).toEqual(['original', 'track']);
+  expect(restored.equippedOutfit).toBe('track');
+  expect(updateWallet).toHaveBeenCalledWith(restored);
+  expect(creditRewardedAd(restored, '2026-12-17', 'ad-2')).toBe(restored);
+});
+
+test('older saves keep their coin balance and receive the original outfit', () => {
+  expect(decodeProgress('{"version":1,"cash":480}')).toMatchObject({
+    cash: 480,
+    ownedOutfits: ['original'],
+    equippedOutfit: 'original',
+  });
+});
 const location = {x: -24, z: 57.8, yaw: 0, walking: true, vehicle: 'ferrari', altitude: 0};
+
+test('calling a bike from the coast places it near the player and keeps the player on foot', () => {
+  const world = createWorld();
+  const coast = city.coast.road[48];
+  world.heroX = coast.x;
+  world.heroZ = coast.z;
+
+  expect(dispatchVehicle(world, 'scooter', [])).toBe(true);
+  expect(world.walking).toBe(true);
+  expect(world.vehicle).toBe('scooter');
+  expect(Math.hypot(world.carX - coast.x, world.carZ - coast.z)).toBeLessThan(45);
+});
 
 test('the highlands use the rendered terrain triangles and connect to the city GPS', () => {
   const i = 6;

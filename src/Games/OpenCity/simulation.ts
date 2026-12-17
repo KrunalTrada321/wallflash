@@ -46,6 +46,13 @@ const roadPickups: Parking[] = [
   {...city.parking, yaw: HALF_PI}, {...city.harbor.bay, yaw: 0},
   {x: 77, z: 55, yaw: 0}, {x: -72, z: 55, yaw: HALF_PI},
   ...city.streetsX.flatMap(x => city.streetsZ.map(z => ({x: x + 2.8, z: z + 11, yaw: 0}))),
+  ...[city.coast.road, ...highlands.roads.map(road => road.points)].flatMap(points =>
+    points.flatMap((point, index) => {
+      if (index % 4 !== 0 || index === points.length - 1) return [];
+      const next = points[index + 1];
+      const yaw = Math.atan2(next.x - point.x, next.z - point.z);
+      return [{x: point.x + Math.cos(yaw) * 2.6, z: point.z - Math.sin(yaw) * 2.6, yaw}];
+    })),
 ];
 
 export function createWorld(harborStage: HarborStage = 'pickup', pickup: PersonalVehicle | null = null) {
@@ -657,6 +664,7 @@ export function dispatchVehicle(world: World, vehicle: VehicleId, traffic: Traff
   if (!world.walking || world.mission === 'running') return false;
   const mode = VEHICLES[vehicle].mode;
   const candidates = mode === 'air' ? AIR_PADS : mode === 'boat' ? WATER_DOCKS : roadPickups;
+  const length = isBike(vehicle) ? BIKES[vehicle].length : vehicle === 'pickup' ? 4.72 : 4.56;
   const parkedTraffic = world.trafficSeat >= 0 ? {x: world.carX, z: world.carZ} : null;
   let best: Parking | undefined;
   let nearest = Infinity;
@@ -665,7 +673,7 @@ export function dispatchVehicle(world: World, vehicle: VehicleId, traffic: Traff
     if (preferredPad >= 0 && mode === 'air' && index !== preferredPad) continue;
     const range = Math.hypot(world.heroX - spot.x, world.heroZ - spot.z);
     if (range >= nearest ||
-      mode === 'road' && (range < 5.5 || !carFits(spot.x, spot.z, spot.yaw, traffic, parkedTraffic)) ||
+      mode === 'road' && (range < 5.5 || !carFits(spot.x, spot.z, spot.yaw, traffic, parkedTraffic, length)) ||
       mode === 'air' && (range < 2.7 || !cameraClearance(spot.x, groundHeight(spot.x, spot.z) + 1.2, spot.z))) continue;
     nearest = range;
     best = spot;

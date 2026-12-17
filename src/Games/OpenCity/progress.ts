@@ -2,6 +2,7 @@ import {MMKV} from 'react-native-mmkv';
 import city from './waterfront.json';
 import {DELIVERY_REWARD, DELIVERY_SECONDS, HARBOR_REWARD, MAX_ENGINE_LEVEL, type HarborStage} from './simulation';
 import {CAMPAIGN, MISSION_IDS, VEHICLE_IDS, VEHICLES, type MissionId, type Parking, type VehicleId} from './campaign';
+import {OUTFIT_IDS, OUTFITS, type OutfitId} from './outfits';
 
 export type ActiveJob = {id: MissionId; attempt: number; checkpoint: number; remaining: number};
 type Receipt = {id: string; description: string; coins: number};
@@ -24,6 +25,8 @@ export type Progress = {
   records: Partial<Record<MissionId, number>>;
   medals: MissionId[];
   owned: VehicleId[];
+  ownedOutfits: OutfitId[];
+  equippedOutfit: OutfitId;
   history: Receipt[];
   receivedAds: string[];
   adDay: string;
@@ -47,6 +50,8 @@ export const initialProgress: Progress = {
   records: {},
   medals: [],
   owned: ['ferrari'],
+  ownedOutfits: ['original'],
+  equippedOutfit: 'original',
   history: [],
   receivedAds: [],
   adDay: '',
@@ -84,6 +89,8 @@ export function decodeProgress(raw: string | undefined, graphics: Progress['grap
     if (saved.completed === undefined && saved.harborStage === 'complete') completed.push('handoff');
     if (saved.completed === undefined && unsignedInteger(saved.deliveries) > 0) completed.push('checkpoint');
     const owned = VEHICLE_IDS.filter(id => id === 'ferrari' || Array.isArray(saved.owned) && saved.owned.includes(id));
+    const ownedOutfits = OUTFIT_IDS.filter(id => id === 'original' ||
+      Array.isArray(saved.ownedOutfits) && saved.ownedOutfits.includes(id));
     const active = saved.activeJob;
     const pickup = saved.pickup;
     const records: Progress['records'] = {};
@@ -107,6 +114,9 @@ export function decodeProgress(raw: string | undefined, graphics: Progress['grap
       records,
       medals: Array.isArray(saved.medals) ? MISSION_IDS.filter(id => saved.medals?.includes(id)) : [],
       owned,
+      ownedOutfits,
+      equippedOutfit: saved.equippedOutfit && ownedOutfits.includes(saved.equippedOutfit)
+        ? saved.equippedOutfit : 'original',
       history: Array.isArray(saved.history) ? saved.history.filter(entry => entry && typeof entry.id === 'string' &&
         typeof entry.description === 'string' && Number.isSafeInteger(entry.coins)).slice(0, 14) : [],
       receivedAds: Array.isArray(saved.receivedAds) ? saved.receivedAds.filter(id => typeof id === 'string') : [],
@@ -147,6 +157,13 @@ export function readProgress(graphics: Progress['graphics'] = 'balanced'): Progr
 
 export function saveProgress(progress: Progress) {
   getStorage().set(PROGRESS_KEY, JSON.stringify(progress));
+}
+
+export function watchProgress(onChange: (progress: Progress) => void, graphics: Progress['graphics']) {
+  const store = getStorage();
+  return store.addOnValueChangedListener(key => {
+    if (key === PROGRESS_KEY) onChange(decodeProgress(store.getString(key), graphics));
+  });
 }
 
 export function recordDelivery(progress: Progress, attempt: number, seconds: number): Progress {
@@ -203,6 +220,18 @@ export function purchaseVehicle(progress: Progress, id: VehicleId): Progress {
     vehicle.unlock && !progress.completed.includes(vehicle.unlock)) return progress;
   return appendReceipt({...progress, owned: [...progress.owned, id]},
     {id: 'buy-' + id, description: vehicle.name, coins: -vehicle.price});
+}
+
+export function purchaseOutfit(progress: Progress, id: OutfitId): Progress {
+  const outfit = OUTFITS[id];
+  if (progress.ownedOutfits.includes(id) || progress.cash < outfit.price) return progress;
+  return appendReceipt({...progress, ownedOutfits: [...progress.ownedOutfits, id]},
+    {id: 'outfit-' + id, description: outfit.name, coins: -outfit.price});
+}
+
+export function equipOutfit(progress: Progress, id: OutfitId): Progress {
+  if (progress.equippedOutfit === id || !progress.ownedOutfits.includes(id)) return progress;
+  return {...progress, equippedOutfit: id};
 }
 
 export function creditRewardedAd(progress: Progress, day: string, id: string): Progress {

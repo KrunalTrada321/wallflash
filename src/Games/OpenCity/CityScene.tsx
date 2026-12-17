@@ -23,6 +23,7 @@ import {useRunOnJS, useSharedValue, type ISharedValue} from 'react-native-workle
 import city from './waterfront.json';
 import highlands from './highlands.json';
 import {BIKE_IDS, bikeTelemetry, isBike, type BikeId} from './bikes';
+import {OUTFITS, type OutfitId} from './outfits';
 import supercars from './supercars.json';
 import {
   cameraClearance,
@@ -104,8 +105,13 @@ const PERFORMANCE_RESOLUTION: DynamicResolutionOptions = {
   enabled: true, homogeneousScaling: true, minScale: [0.52, 0.52], maxScale: [0.82, 0.82],
 };
 const FRAME_RATE_OPTIONS = {headRoomRatio: 0.15, scaleRate: 1 / 8};
-const REALME_FRAME_RATE_OPTIONS = {...FRAME_RATE_OPTIONS, interval: 2};
-const REALME_RESOLUTION: DynamicResolutionOptions = {...SCENE_RESOLUTION, maxScale: [0.88, 0.88]};
+const REALME_FRAME_RATE_OPTIONS = {headRoomRatio: 0.25, scaleRate: 1 / 4};
+const REALME_RESOLUTION: DynamicResolutionOptions = {
+  ...PERFORMANCE_RESOLUTION, minScale: [0.46, 0.46], maxScale: [0.64, 0.64],
+};
+const REALME_REDUCED_RESOLUTION: DynamicResolutionOptions = {
+  ...REALME_RESOLUTION, maxScale: [0.54, 0.54],
+};
 let nextSceneId = 0;
 export const CITY_ASSET_COUNT = 19;
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
@@ -186,6 +192,7 @@ type SceneProps = {
   engineLevel: ISharedValue<number>;
   streetAction: ISharedValue<StreetAction>;
   equippedWeapon: ISharedValue<Weapon>;
+  equippedOutfit: OutfitId;
   harborInteraction: ISharedValue<number>;
   resumeHarborStage: HarborStage;
   performanceMode: boolean;
@@ -327,6 +334,7 @@ function createDrawState(world: World) {
     healDelay: 0,
     recovered: 0,
     rotorAngle: 0,
+    mainRotorVisible: true,
     visibleWeapon: 'fists' as Weapon,
     weaponsPlaced: false,
     heroLean: 0,
@@ -379,7 +387,7 @@ function sceneStates() {
   return runtime.openCitySceneStates ??= new Map<number, SceneState>();
 }
 
-function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) => void}) {
+function SceneContent(props: SceneProps & {limitDetail: boolean; onDetailChange: (reduced: boolean) => void}) {
   const [sceneId] = useState(() => nextSceneId++);
   const [dayPhase, setDayPhase] = useState(0);
   useEffect(() => {
@@ -388,7 +396,7 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
     return () => clearInterval(timer);
   }, [props.renderingEnabled]);
   const lighting = CITY_LIGHTING[dayPhase];
-  const {camera, view, transformManager, nameComponentManager} = useFilamentContext();
+  const {camera, view, scene, transformManager, renderableManager, nameComponentManager} = useFilamentContext();
   const cityModel = useModel(CITY_MODEL);
   const heroModel = useModel(HERO_MODEL, {shouldReleaseSourceData: false});
   const couriers = useModel(COURIER_MODEL, PEDESTRIAN_INSTANCES);
@@ -420,6 +428,24 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
   const courierAsset = couriers.state === 'loaded' ? couriers.asset : undefined;
   const runnerAsset = runners.state === 'loaded' ? runners.asset : undefined;
   const heroAsset = heroModel.state === 'loaded' ? heroModel.asset : undefined;
+  const {shirt, pants, accessories} = OUTFITS[props.equippedOutfit ?? 'original'];
+  useWorkletEffect(() => {
+    'worklet';
+    if (!heroAsset) return;
+    const body = heroAsset.getFirstEntityByName('BaseHuman');
+    if (body) {
+      // The bundled hero mesh uses primitives 3 and 4 for the shirt and trousers.
+      renderableManager.getMaterialInstanceAt(body, 3).setFloat4Parameter('baseColorFactor', shirt);
+      renderableManager.getMaterialInstanceAt(body, 4).setFloat4Parameter('baseColorFactor', pants);
+    }
+    for (const name of ['Sunglasses', 'Gold curb chain']) {
+      const entity = heroAsset.getFirstEntityByName(name);
+      if (entity) {
+        if (accessories) scene.addEntity(entity);
+        else scene.removeEntity(entity);
+      }
+    }
+  });
   const carEntity = car.state === 'loaded' ? car.rootEntity : undefined;
   const markerEntity = marker.state === 'loaded' ? marker.rootEntity : undefined;
   const traceEntity = trace.state === 'loaded' ? trace.rootEntity : undefined;
@@ -523,7 +549,7 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
   const descend = useSyncSharedValue(props.descend);
   const trigger = useSyncSharedValue(props.trigger);
   const {paused, interaction, jobCommand, vehicleCommand, availableJobs, engineLevel, streetAction, equippedWeapon,
-    harborInteraction, performanceMode, onHud, onDetailChange, renderingEnabled} = props;
+    harborInteraction, limitDetail, onHud, onDetailChange, renderingEnabled} = props;
   const publish = useRunOnJS(onHud, [onHud]);
   const reportDetail = useRunOnJS(onDetailChange, [onDetailChange]);
   const resetFrame = useSharedValue(true);
@@ -565,18 +591,18 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
     resetFrame.value = false;
     const wasReduced = previous.reduceDetail;
     // Adapt crowd and traffic detail only after sustained changes, avoiding rapid quality oscillation.
-    if (timeSinceLastFrame > 0.045) {
+    if (dt > 0.035) {
       previous.slowFrames += dt;
       previous.smoothFrames = 0;
-      if (previous.slowFrames > 2) previous.reduceDetail = true;
+      if (previous.slowFrames > 0.9) previous.reduceDetail = true;
     } else {
-      previous.slowFrames = Math.max(0, previous.slowFrames - dt * 0.5);
-      if (timeSinceLastFrame < 0.024) previous.smoothFrames += dt;
+      previous.slowFrames = Math.max(0, previous.slowFrames - dt * 0.25);
+      if (dt > 0 && dt <= 0.035) previous.smoothFrames += dt;
       else previous.smoothFrames = 0;
       if (previous.smoothFrames > 10) previous.reduceDetail = false;
     }
     if (wasReduced !== previous.reduceDetail) reportDetail(previous.reduceDetail);
-    const reducedDetail = performanceMode || previous.reduceDetail;
+    const reducedDetail = limitDetail || previous.reduceDetail;
     const wasHurt = previous.hurtTime > 0;
     previous.hurtTime = Math.max(0, previous.hurtTime - dt);
     previous.healDelay = Math.max(0, previous.healDelay - dt);
@@ -896,13 +922,20 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
           carZ + Math.cos(carYaw) * 0.11, carYaw + previous.rotorAngle);
       }
       if (vehicleMode === 'air' && world.trafficSeat < 0) {
+        previous.mainRotorVisible = true;
         setPose(transformManager, helicopterParts.mainRotor, carX + Math.sin(carYaw) * 0.11, carFloor + 1.75,
           carZ + Math.cos(carYaw) * 0.11, carYaw + previous.rotorAngle);
       } else if (backup?.vehicle === 'helicopter') {
+        previous.mainRotorVisible = true;
         const height = Math.max(0.18, groundHeight(backup.x, backup.z)) + (backup.altitude ?? 0);
         setPose(transformManager, helicopterParts.mainRotor, backup.x + Math.sin(backup.yaw) * 0.11, height + 1.75,
           backup.z + Math.cos(backup.yaw) * 0.11, backup.yaw);
-      } else transformManager.setEntityPosition(helicopterParts.mainRotor, [0, -120, 0], false);
+      } else if (previous.mainRotorVisible) {
+        transformManager.setEntityPosition(helicopterParts.mainRotor, [0, -120, 0], false);
+        previous.mainRotorVisible = false;
+      }
+      const trafficRange = insideMall ? 38 : reducedDetail ? 67 : 120;
+      const wheelRange = reducedDetail ? 15 : 30;
       for (let index = 0; index < trafficEntities.length; index += 1) {
         const entity = trafficEntities[index];
         const movingCar = traffic[index];
@@ -910,8 +943,7 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
           previous.trafficRenderX[index] = NaN;
           continue;
         }
-        const range = insideMall ? 38 : reducedDetail ? 86 : 120;
-        const nearby = Math.abs(movingCar.x - focusX) < range && Math.abs(movingCar.z - focusZ) < range;
+        const nearby = Math.abs(movingCar.x - focusX) < trafficRange && Math.abs(movingCar.z - focusZ) < trafficRange;
         if (nearby) {
           const advance = movingCar.speed * previous.trafficTime;
           const x = movingCar.x + Math.sin(movingCar.yaw) * advance;
@@ -931,7 +963,7 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
             if (trainer) previous.trainerAltitude = height;
           }
           if (index < TRAFFIC_COUNT && movingCar.speed > 0.3 && !insideMall &&
-            Math.abs(movingCar.x - focusX) < 30 && Math.abs(movingCar.z - focusZ) < 30) {
+            Math.abs(movingCar.x - focusX) < wheelRange && Math.abs(movingCar.z - focusZ) < wheelRange) {
             const angle = ((movingCar.distance + advance) / 0.35) % (Math.PI * 2);
             for (const wheel of fleetRigs.traffic[index].wheels) {
               transformManager.setEntityRotation(wheel.spin, angle, AXLE, false);
@@ -1261,7 +1293,7 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
       });
     }
   }, [bikeParts, scooterEntity, cityAsset, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
-    props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, performanceMode, reportDetail, resetFrame,
+    props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, limitDetail, reportDetail, resetFrame,
     jobCommand, vehicleCommand, availableJobs, interaction, stick, orbit, pitch, autoRun, throttle, brake, steerLeft, steerRight,
     climb, nitroRequest, descend, trigger, engineLevel, transformManager, publish]);
 
@@ -1278,12 +1310,14 @@ function SceneContent(props: SceneProps & {onDetailChange: (reduced: boolean) =>
 export default function CityScene(props: SceneProps) {
   const [adaptiveDetail, setAdaptiveDetail] = useState(false);
   const affectedDevice = Platform.OS === 'android' && Platform.constants.Model === 'RMX3782';
-  const balancedResolution = affectedDevice ? REALME_RESOLUTION : SCENE_RESOLUTION;
+  const loweredQuality = props.performanceMode || adaptiveDetail;
+  const resolution = affectedDevice ? (loweredQuality ? REALME_REDUCED_RESOLUTION : REALME_RESOLUTION)
+    : loweredQuality ? PERFORMANCE_RESOLUTION : SCENE_RESOLUTION;
   return (
     <FilamentScene backend={affectedDevice ? 'vulkan' : undefined} shadowing={false} postProcessing
       frameRateOptions={affectedDevice ? REALME_FRAME_RATE_OPTIONS : FRAME_RATE_OPTIONS}
-      dynamicResolutionOptions={props.performanceMode || adaptiveDetail ? PERFORMANCE_RESOLUTION : balancedResolution} antiAliasing="FXAA">
-      <SceneContent {...props} onDetailChange={setAdaptiveDetail} />
+      dynamicResolutionOptions={resolution} antiAliasing={affectedDevice || loweredQuality ? 'none' : 'FXAA'}>
+      <SceneContent {...props} limitDetail={affectedDevice || props.performanceMode} onDetailChange={setAdaptiveDetail} />
     </FilamentScene>
   );
 }

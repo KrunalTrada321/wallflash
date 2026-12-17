@@ -1,0 +1,60 @@
+diff --git a/node_modules/react-native-filament/android/src/main/java/com/margelo/filament/FilamentView.java b/node_modules/react-native-filament/android/src/main/java/com/margelo/filament/FilamentView.java
+--- a/node_modules/react-native-filament/android/src/main/java/com/margelo/filament/FilamentView.java
++++ b/node_modules/react-native-filament/android/src/main/java/com/margelo/filament/FilamentView.java
+@@ -2,9 +2,12 @@
+ 
+ import android.content.Context;
+ import android.graphics.SurfaceTexture;
++import android.os.Build;
+ import android.util.AttributeSet;
+ import android.util.Log;
+ import android.view.Surface;
++import android.view.SurfaceHolder;
++import android.view.SurfaceView;
+ import android.view.TextureView;
+ import android.widget.FrameLayout;
+ 
+@@ -14,7 +17,6 @@
+ 
+ import com.facebook.jni.HybridData;
+ import com.facebook.proguard.annotations.DoNotStrip;
+-import com.facebook.react.bridge.ReactContext;
+ import com.facebook.react.uimanager.ThemedReactContext;
+ import com.facebook.react.uimanager.UIManagerHelper;
+ import com.facebook.react.uimanager.events.Event;
+@@ -61,6 +63,35 @@
+ 
+     public void setEnableTransparentRendering(boolean enable) {
+         textureView.setOpaque(!enable);
++        boolean useSurfaceView = !enable && "RMX3782".equals(Build.MODEL);
++        if (useSurfaceView == (getChildAt(0) instanceof SurfaceView)) {
++            return;
++        }
++        removeViewAt(0);
++        if (useSurfaceView) {
++            // Use a compositor surface to avoid a synchronous SurfaceTexture callback
++            // from the Vulkan presentation thread while ART is suspending threads.
++            SurfaceView surfaceView = new SurfaceView(getContext());
++            surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
++                @Override
++                public void surfaceCreated(@NonNull SurfaceHolder holder) {
++                    surfaceProvider.onSurfaceCreated(holder.getSurface());
++                }
++
++                @Override
++                public void surfaceChanged(@NonNull SurfaceHolder holder, int format, int width, int height) {
++                    surfaceProvider.onSurfaceChanged(holder.getSurface(), width, height);
++                }
++
++                @Override
++                public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
++                    surfaceProvider.onSurfaceDestroyed(holder.getSurface());
++                }
++            });
++            addView(surfaceView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
++        } else {
++            addView(textureView);
++        }
+     }
+ 
+     private void setupView() {

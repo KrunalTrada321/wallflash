@@ -19,15 +19,16 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import CityScene, {type GameHud, type JobCommand, type VehicleCommand} from '../../Games/OpenCity/CityScene';
 import GameControls from '../../Games/OpenCity/GameControls';
-import {BikeGarage, BikeHud} from '../../Games/OpenCity/BikeHud';
+import {BikeHud} from '../../Games/OpenCity/BikeHud';
 import {isBike} from '../../Games/OpenCity/bikes';
+import {OUTFITS, OUTFIT_IDS, type OutfitId} from '../../Games/OpenCity/outfits';
 import CityLoading from '../../Games/OpenCity/CityLoading';
 import ArcadeCabinet from '../../Games/OpenCity/ArcadeCabinet';
 import {FullCityMap, Minimap, type MapViewport} from '../../Games/OpenCity/CityMap';
 import {findStreetRoute, harborWaypoint, type Waypoint} from '../../Games/OpenCity/navigation';
 import {useGameAudio, type AudioCue, type CueEvent} from '../../Games/OpenCity/audio';
 import city from '../../Games/OpenCity/waterfront.json';
-import {AIR_PADS, CAMPAIGN, DEPOT, MISSION_IDS, VEHICLES, VEHICLE_IDS, missionUnlocked,
+import {CAMPAIGN, MISSION_IDS, VEHICLES, VEHICLE_IDS, missionUnlocked,
   type MissionId, type VehicleId} from '../../Games/OpenCity/campaign';
 import {rewardDay, useCoinReward} from '../../Games/OpenCity/rewarded';
 import {
@@ -36,14 +37,17 @@ import {
   buyEngineUpgrade,
   creditRewardedAd,
   enginePrice,
+  equipOutfit,
   finishJob,
   initialProgress,
+  purchaseOutfit,
   purchaseVehicle,
   readProgress,
   readLocation,
   saveLocation,
   recordHarborProgress,
   saveProgress,
+  watchProgress,
   type Progress,
 } from '../../Games/OpenCity/progress';
 import {WEAPONS, weaponInfo, type StreetAction, type Weapon} from '../../Games/OpenCity/streetLife';
@@ -57,23 +61,21 @@ const WHITE = '#fff5fb';
 const PINK = '#ff9ecb';
 const GOLD = '#ffd58b';
 const WEAPON_ICON = {fists: 'hand-left', gun: 'locate'};
-const PAD_NAMES = ['Harbor helipad', 'Hillview helipad', 'Lighthouse helipad'];
-const FLEET_DEPOT: Waypoint = {...DEPOT, id: 'depot', name: 'West Depot', icon: 'car-sport-outline'};
-const BOAT_DEPOT: Waypoint = {x: 81, z: 55, id: 'dock', name: 'Ferry docks', icon: 'boat-outline'};
-
-type Overlay = 'pause' | 'result' | 'map' | 'briefing' | 'wallet' | 'fleet' | 'arcade' | null;
+type Overlay = 'pause' | 'result' | 'map' | 'briefing' | 'wallet' | 'arcade' | null;
 type Result = {id: MissionId; attempt: number; checkpoint: number; completed: boolean; time: number; paid: boolean; coins: number};
 
-function Action({title, icon, onPress, secondary = false, disabled = false}: {
+function Action({title, icon, onPress, label, secondary = false, disabled = false}: {
   title: string;
   icon: string;
   onPress: () => void;
+  label?: string;
   secondary?: boolean;
   disabled?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       disabled={disabled}
       onPress={onPress}
       style={({pressed}) => [
@@ -141,10 +143,16 @@ function loadProgress() {
   try {
     graphics = defaultGraphics(DeviceInfo.isLowRamDevice(), DeviceInfo.getTotalMemorySync());
   } catch { /* Use balanced graphics if device information is unavailable. */ }
+  let progress: Progress;
   try {
-    return {progress: readProgress(graphics), location: readLocation(), readable: true};
+    progress = readProgress(graphics);
   } catch {
     return {progress: {...initialProgress, graphics}, location: null, readable: false};
+  }
+  try {
+    return {progress, location: readLocation(), readable: true};
+  } catch {
+    return {progress, location: null, readable: true};
   }
 }
 
@@ -167,7 +175,6 @@ export default function OpenCityGame() {
   const [cue, setCue] = useState<CueEvent | null>(null);
   const [waypoint, setWaypoint] = useState<Waypoint | null>(null);
   const [briefing, setBriefing] = useState<MissionId | null>(null);
-  const [fleetChoice, setFleetChoice] = useState<VehicleId | null>(null);
   const [notice, setNotice] = useState('');
   const [pendingAd, setPendingAd] = useState<{day: string; id: string} | null>(null);
   const cueId = useRef(0);
@@ -180,7 +187,6 @@ export default function OpenCityGame() {
   const focusedRef = useRef(false);
   const overlayRef = useRef<Overlay>(null);
   const walletBack = useRef<'pause' | null>(null);
-  const fleetBack = useRef<'pause' | 'wallet'>('pause');
   const actionId = useRef(0);
   const mapView = useRef<MapViewport | null>(null);
 
@@ -228,6 +234,19 @@ export default function OpenCityGame() {
     availableJobs.value = MISSION_IDS.filter(id => missionUnlocked(id, progress.completed));
   }, [availableJobs, progress.completed]);
 
+  useEffect(() => {
+    engineLevel.value = progress.engineLevel;
+  }, [engineLevel, progress.engineLevel]);
+
+  useEffect(() => {
+    if (!loaded.readable) return;
+    const subscription = watchProgress(next => {
+      progressRef.current = next;
+      setProgress(next);
+    }, loaded.progress.graphics);
+    return () => subscription.remove();
+  }, [loaded]);
+
   const clearControls = useCallback(() => {
     joystick.value = {x: 0, y: 0};
     gas.value = 0;
@@ -267,12 +286,6 @@ export default function OpenCityGame() {
     showOverlay('wallet');
   }
 
-  function openFleet(from: 'pause' | 'wallet') {
-    fleetBack.current = from;
-    setFleetChoice(null);
-    showOverlay('fleet');
-  }
-
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
     paused.value = overlayRef.current !== null || AppState.currentState !== 'active';
@@ -291,9 +304,6 @@ export default function OpenCityGame() {
           break;
         case 'wallet':
           showOverlay(walletBack.current);
-          break;
-        case 'fleet':
-          showOverlay(fleetBack.current);
           break;
         case 'result':
           break;
@@ -345,7 +355,6 @@ export default function OpenCityGame() {
     try {
       saveProgress(next);
       progressRef.current = next;
-      engineLevel.value = next.engineLevel;
       setProgress(next);
       setSaveError(false);
       return true;
@@ -353,17 +362,26 @@ export default function OpenCityGame() {
       setSaveError(true);
       return false;
     }
-  }, [loaded.readable, engineLevel]);
+  }, [loaded.readable]);
 
   const grantAd = useCallback((day: string, id: string) => {
-    const current = progressRef.current;
-    const next = creditRewardedAd(current, day, id);
-    if (next !== current) {
+    try {
+      // A reward callback can arrive after leaving the wallet or reopening the game.
+      const current = readProgress(progressRef.current.graphics);
+      const next = creditRewardedAd(current, day, id);
+      if (next === current) {
+        setPendingAd(null);
+        return;
+      }
       if (commit(next)) {
         setPendingAd(null);
         setNotice('+' + AD_COINS + ' coins added');
-      } else setPendingAd({day, id});
+        return;
+      }
+    } catch {
+      setSaveError(true);
     }
+    setPendingAd({day, id});
   }, [commit]);
   const recordArcade = useCallback((score: number) => {
     const current = progressRef.current;
@@ -521,19 +539,32 @@ export default function OpenCityGame() {
     }
   }
 
-  function callVehicle(id: VehicleId, pad = -1) {
+  function callVehicle(id: VehicleId) {
     const current = lastHud.current;
     if (!progressRef.current.owned.includes(id) || current?.walking !== true || current.swimming ||
       current.mission === 'running' || progressRef.current.activeJob) return;
-    vehicleCommand.value = {serial: ++vehicleSerial.current, vehicle: id, pad};
-    setFleetChoice(null);
+    vehicleCommand.value = {serial: ++vehicleSerial.current, vehicle: id, pad: -1};
     showOverlay(null);
   }
 
   function buyVehicle(id: VehicleId) {
     const latest = progressRef.current;
     const next = purchaseVehicle(latest, id);
-    if (next !== latest && commit(next)) setNotice(VEHICLES[id].name + ' added to your fleet');
+    if (next !== latest && commit(next)) setNotice(VEHICLES[id].name + ' purchased');
+  }
+
+  function buyOrWearOutfit(id: OutfitId) {
+    const latest = progressRef.current;
+    if (latest.ownedOutfits.includes(id)) {
+      const next = equipOutfit(latest, id);
+      if (next !== latest && commit(next)) {
+        setNotice('Wearing ' + OUTFITS[id].name);
+        showOverlay(null);
+      }
+    } else {
+      const next = purchaseOutfit(latest, id);
+      if (next !== latest && commit(next)) setNotice(OUTFITS[id].name + ' purchased');
+    }
   }
 
   function upgradeEngine() {
@@ -627,6 +658,7 @@ export default function OpenCityGame() {
         engineLevel={engineLevel}
         streetAction={streetAction}
         equippedWeapon={equippedWeapon}
+        equippedOutfit={progress.equippedOutfit}
         harborInteraction={harborInteraction}
         resumeHarborStage={loaded.progress.harborStage}
         performanceMode={progress.graphics === 'performance'}
@@ -788,37 +820,82 @@ export default function OpenCityGame() {
               </View>
             </View>
             <ScrollView contentContainerStyle={styles.walletScroll}>
-              <View style={styles.walletCards}>
-                <View style={styles.walletCard}>
-                  <Text accessibilityRole="header" style={styles.fleetName}>Earn coins</Text>
-                  <Text style={styles.panelDetail}>{AD_COINS} coins per completed video · {adsUsed}/{AD_DAILY_LIMIT} today</Text>
-                  {pendingAd ? (
-                    <Action icon="save-outline" title="Save earned coins" onPress={() => grantAd(pendingAd.day, pendingAd.id)} />
-                  ) : adsUsed >= AD_DAILY_LIMIT ? (
-                    <Text style={styles.panelDetail}>Daily video limit reached</Text>
-                  ) : ad.status === 'unavailable' ? (
-                    <Text style={styles.panelDetail}>Rewarded videos are unavailable.</Text>
-                  ) : (
-                    <Action icon="film-outline" title={ad.status === 'ready' ? 'Watch video' : ad.status === 'retry' ? 'Load video' :
-                      ad.status === 'playing' ? 'Video playing' : 'Loading video…'}
-                      disabled={ad.status === 'loading' || ad.status === 'playing'} onPress={ad.watch} />
-                  )}
-                </View>
-                <View style={styles.walletCard}>
-                  <Text accessibilityRole="header" style={styles.fleetName}>Spend coins</Text>
-                  <Text style={styles.panelDetail}>Ferrari engine · Level {progress.engineLevel}/{MAX_ENGINE_LEVEL}</Text>
-                  <View style={styles.panelActions}>
-                    <Action icon="speedometer-outline" title={engineMaxed ? 'Engine maxed' : `Upgrade · ${upgradeCost} coins`}
-                      disabled={engineMaxed || progress.cash < upgradeCost} onPress={upgradeEngine} />
-                    <Action icon="car-sport-outline" title="Fleet" onPress={() => openFleet('wallet')} secondary />
-                  </View>
-                </View>
+              <View style={styles.walletCard}>
+                <Text accessibilityRole="header" style={styles.shopTitle}>Earn coins</Text>
+                <Text style={styles.panelDetail}>{AD_COINS} coins per completed video · {adsUsed}/{AD_DAILY_LIMIT} today</Text>
+                {pendingAd ? (
+                  <Action icon="save-outline" title="Save earned coins" onPress={() => grantAd(pendingAd.day, pendingAd.id)} />
+                ) : adsUsed >= AD_DAILY_LIMIT ? (
+                  <Text style={styles.panelDetail}>Daily video limit reached</Text>
+                ) : ad.status === 'unavailable' ? (
+                  <Text style={styles.panelDetail}>Rewarded videos are unavailable.</Text>
+                ) : (
+                  <Action icon="film-outline" title={ad.status === 'ready' ? 'Watch video' : ad.status === 'retry' ? 'Load video' :
+                    ad.status === 'playing' ? 'Video playing' : 'Loading video…'}
+                    disabled={ad.status === 'loading' || ad.status === 'playing'} onPress={ad.watch} />
+                )}
               </View>
               {!!notice && <Text accessibilityLiveRegion="polite" style={styles.panelDetail}>{notice}</Text>}
               {saveError && <Text style={styles.error}>Local progress could not be saved.</Text>}
+              <View style={styles.walletCatalog}>
+                <View style={styles.walletGroup}>
+                  <Text accessibilityRole="header" style={styles.shopTitle}>Vehicles</Text>
+                  {!canCall && <Text style={styles.panelDetail}>Call an owned vehicle while on foot in free roam.</Text>}
+                  {VEHICLE_IDS.map(id => {
+                    const vehicle = VEHICLES[id];
+                    const owned = progress.owned.includes(id);
+                    const locked = vehicle.unlock && !progress.completed.includes(vehicle.unlock);
+                    const icon = vehicle.mode === 'air' ? 'airplane-outline' : vehicle.mode === 'boat' ? 'boat-outline'
+                      : isBike(id) ? 'bicycle-outline' : 'car-sport-outline';
+                    return (
+                      <View key={id} style={styles.shopRow}>
+                        <Ionicons name={icon} size={22} color={MINT} />
+                        <View style={styles.shopItemText}>
+                          <Text style={styles.shopTitle}>{vehicle.name}</Text>
+                          <Text style={styles.panelDetail}>{owned ? 'Owned' : locked ? 'Complete ' + CAMPAIGN[vehicle.unlock!].name : vehicle.price + ' coins'}</Text>
+                        </View>
+                        {owned ? <Action icon="navigate-outline" title="Call" label={'Call ' + vehicle.name}
+                          disabled={!canCall} onPress={() => callVehicle(id)} secondary />
+                          : <Action icon={locked ? 'lock-closed-outline' : 'cart-outline'} title={locked ? 'Locked' : 'Buy'}
+                            label={(locked ? 'Locked ' : 'Buy ') + vehicle.name}
+                            disabled={Boolean(locked) || progress.cash < vehicle.price} onPress={() => buyVehicle(id)} />}
+                      </View>
+                    );
+                  })}
+                </View>
+                <View style={styles.walletGroup}>
+                  <Text accessibilityRole="header" style={styles.shopTitle}>Outfits</Text>
+                  {OUTFIT_IDS.map(id => {
+                    const outfit = OUTFITS[id];
+                    const owned = progress.ownedOutfits.includes(id);
+                    const equipped = progress.equippedOutfit === id;
+                    return (
+                      <View key={id} style={styles.shopRow}>
+                        <View style={[styles.outfitSwatch, {backgroundColor: outfit.swatch}]} />
+                        <View style={styles.shopItemText}>
+                          <Text style={styles.shopTitle}>{outfit.name}</Text>
+                          <Text style={styles.panelDetail}>{outfit.description}{owned ? '' : ' · ' + outfit.price + ' coins'}</Text>
+                        </View>
+                        <Action icon={owned ? 'shirt-outline' : 'cart-outline'} title={equipped ? 'Wearing' : owned ? 'Wear' : 'Buy'}
+                          label={(equipped ? 'Wearing ' : owned ? 'Wear ' : 'Buy ') + outfit.name}
+                          disabled={equipped || (!owned && progress.cash < outfit.price)} onPress={() => buyOrWearOutfit(id)} secondary={owned} />
+                      </View>
+                    );
+                  })}
+                  <Text accessibilityRole="header" style={[styles.shopTitle, styles.upgradeTitle]}>Upgrades</Text>
+                  <View style={styles.shopRow}>
+                    <View style={styles.shopItemText}>
+                      <Text style={styles.shopTitle}>Ferrari engine</Text>
+                      <Text style={styles.panelDetail}>Level {progress.engineLevel}/{MAX_ENGINE_LEVEL}</Text>
+                    </View>
+                    <Action icon="speedometer-outline" title={engineMaxed ? 'Max level' : `Upgrade · ${upgradeCost} coins`}
+                      disabled={engineMaxed || progress.cash < upgradeCost} onPress={upgradeEngine} />
+                  </View>
+                </View>
+              </View>
               {progress.history.length > 0 && <View>
-                <Text accessibilityRole="header" style={styles.fleetName}>Recent activity</Text>
-                {progress.history.map(item => <View key={item.id} style={styles.fleetRow}>
+                <Text accessibilityRole="header" style={styles.shopTitle}>Recent activity</Text>
+                {progress.history.map(item => <View key={item.id} style={styles.shopRow}>
                   <Text style={styles.panelDetail}>{item.description}</Text>
                   <Text style={styles.balance}>{item.coins > 0 ? '+' : ''}{item.coins}</Text>
                 </View>)}
@@ -833,10 +910,9 @@ export default function OpenCityGame() {
             <View style={styles.panelHeader}>
               <View style={styles.panelAccent} />
               <Text accessibilityRole="header" style={styles.panelTitle}>
-                {overlay === 'pause' ? 'Paused' : overlay === 'fleet' ? 'Fleet' :
+                {overlay === 'pause' ? 'Paused' :
                   overlay === 'briefing' ? briefingMission?.name : result?.completed ? 'Mission complete' : 'Time expired'}
               </Text>
-              {overlay === 'fleet' && <Text style={styles.balance}>{coinBalance} coins</Text>}
             </View>
             {overlay === 'pause' && (
               <>
@@ -844,7 +920,6 @@ export default function OpenCityGame() {
                 <View style={styles.panelActions}>
                   <Action icon="flag-outline" title="Mission map" onPress={() => showOverlay('map')} secondary />
                   <Action icon="wallet-outline" title={coinBalance + ' coins'} onPress={() => openWallet('pause')} secondary />
-                  <Action icon="car-sport-outline" title="Fleet" onPress={() => openFleet('pause')} secondary />
                   <Action icon={progress.muted ? 'volume-mute' : 'volume-high'} title={progress.muted ? 'Sound off' : 'Sound on'}
                     onPress={() => commit({...progressRef.current, muted: !progress.muted})} secondary />
                   <Action icon="speedometer-outline" title={progress.graphics === 'performance' ? 'Performance' : 'Balanced'}
@@ -888,56 +963,6 @@ export default function OpenCityGame() {
                     : <Action icon="car-outline" title="Free roam" onPress={() => leaveJob()} />}
                   {(result.paid || !result.completed) && <Action icon="map-outline" title="Mission map" onPress={() => leaveJob('map')} secondary />}
                 </View>
-              </>
-            )}
-            {overlay === 'fleet' && (
-              <>
-                {!canCall && <Text style={styles.panelDetail}>Call an owned vehicle while on foot in free roam.</Text>}
-                {fleetChoice === 'helicopter' && canCall ? (
-                  <View style={styles.panelActions}>
-                    <Action icon="locate" title="Closest clear pad" onPress={() => callVehicle('helicopter')} />
-                    {PAD_NAMES.map((name, index) => <Action key={name} icon="airplane-outline" title={name}
-                      onPress={() => callVehicle('helicopter', index)} secondary />)}
-                  </View>
-                ) : (
-                  <ScrollView style={styles.panelScroll}>
-                    <BikeGarage owned={progress.owned} cash={progress.cash} canCall={canCall}
-                      canBuy={!!hud && !hud.insideMall && Math.hypot(hud.x - DEPOT.x, hud.z - DEPOT.z) <= 12}
-                      buy={buyVehicle} call={callVehicle} route={() => {
-                        setWaypoint({...DEPOT, id: 'bike-depot', name: 'West Depot', icon: 'bicycle'});
-                        showOverlay(null);
-                      }} />
-                    <Text style={styles.panelDetail}>Purchase bikes at West Depot. Call an owned bike in free roam.</Text>
-                    {VEHICLE_IDS.filter(id => !isBike(id)).map(id => {
-                      const vehicle = VEHICLES[id];
-                      const owned = progress.owned.includes(id);
-                      const locked = vehicle.unlock && !progress.completed.includes(vehicle.unlock);
-                      const depot = vehicle.mode === 'air'
-                        ? {...AIR_PADS[0], id: 'helipad', name: PAD_NAMES[0], icon: 'airplane-outline'}
-                        : vehicle.mode === 'boat' ? BOAT_DEPOT : FLEET_DEPOT;
-                      const atDepot = hud && !hud.insideMall && Math.hypot(hud.x - depot.x, hud.z - depot.z) <= 12;
-                      const canAfford = progress.cash >= vehicle.price;
-                      return (
-                        <View key={id} style={styles.fleetRow}>
-                          <View style={styles.fleetText}>
-                            <Text style={styles.fleetName}>{vehicle.name}</Text>
-                            <Text style={styles.panelDetail}>{owned ? 'Owned' : locked ? 'Complete ' + CAMPAIGN[vehicle.unlock!].name :
-                              vehicle.price + ' coins  /  ' + depot.name}</Text>
-                          </View>
-                          {owned && canCall && <Action icon="navigate-outline" title={id === 'helicopter' ? 'Choose pad' : 'Call'}
-                            onPress={() => id === 'helicopter' ? setFleetChoice(id) : callVehicle(id)} secondary />}
-                          {!owned && !locked && (atDepot && canAfford
-                            ? <Action icon="cart-outline" title="Buy" onPress={() => buyVehicle(id)} />
-                            : !atDepot && <Action icon="location-outline" title="Route" onPress={() => {
-                              setWaypoint(depot);
-                              showOverlay(null);
-                            }} secondary />)}
-                        </View>
-                      );
-                    })}
-                  </ScrollView>
-                )}
-                <Action icon="arrow-back" title="Back" onPress={() => fleetChoice ? setFleetChoice(null) : showOverlay(fleetBack.current)} secondary />
               </>
             )}
             {!!notice && <Text style={styles.panelDetail}>{notice}</Text>}
@@ -1014,8 +1039,10 @@ const styles = StyleSheet.create({
   walletBalance: {marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6},
   walletBalanceText: {color: GOLD, fontSize: 17, fontWeight: '900', fontVariant: ['tabular-nums']},
   walletScroll: {gap: 12, paddingBottom: 16},
-  walletCards: {flexDirection: 'row', flexWrap: 'wrap', gap: 10},
-  walletCard: {flexGrow: 1, flexBasis: 240, padding: 12, gap: 8, alignItems: 'flex-start', borderRadius: 12,
+  walletCatalog: {flexDirection: 'row', flexWrap: 'wrap', gap: 20},
+  walletGroup: {flexGrow: 1, flexBasis: 250, minWidth: 0},
+  upgradeTitle: {marginTop: 16},
+  walletCard: {padding: 12, gap: 8, alignItems: 'flex-start', borderRadius: 12,
     borderWidth: 1, borderColor: '#695071', backgroundColor: '#251b32'},
   panel: {borderColor: '#bb81bd', borderWidth: 1, borderRadius: 16, padding: 15, width: '100%', maxWidth: 575,
     maxHeight: '100%', gap: 9},
@@ -1024,11 +1051,11 @@ const styles = StyleSheet.create({
   panelTitle: {color: WHITE, fontSize: 31, fontWeight: '900', fontStyle: 'italic', letterSpacing: 0.5, textTransform: 'uppercase'},
   panelDetail: {color: '#e6d3e6', fontSize: 14},
   panelActions: {flexDirection: 'row', flexWrap: 'wrap', gap: 7},
-  panelScroll: {flexGrow: 0, flexShrink: 1},
-  fleetRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+  shopRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
     paddingVertical: 8, borderBottomColor: '#ffffff23', borderBottomWidth: 1},
-  fleetText: {flex: 1, gap: 3},
-  fleetName: {color: WHITE, fontSize: 14, fontWeight: '800'},
+  shopItemText: {flex: 1, gap: 3},
+  shopTitle: {color: WHITE, fontSize: 14, fontWeight: '800'},
+  outfitSwatch: {width: 22, height: 22, borderRadius: 6, borderWidth: 1, borderColor: '#ffffff66'},
   balance: {color: MINT, marginLeft: 'auto', fontSize: 14, fontWeight: '900'},
   error: {color: '#ffc6ae', fontSize: 12},
 });

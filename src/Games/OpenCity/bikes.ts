@@ -11,7 +11,11 @@ export const BIKES = {
 export const BIKE_IDS = Object.keys(BIKES) as BikeId[];
 export function isBike(id: string): id is BikeId {
   'worklet';
-  return Object.prototype.hasOwnProperty.call(BIKES, id);
+  // Filament exposes captured objects through JSI, where own-property checks can match missing keys.
+  for (let index = 0; index < BIKE_IDS.length; index += 1) {
+    if (BIKE_IDS[index] === id) return true;
+  }
+  return false;
 }
 export function bikeTelemetry(id: BikeId, speed: number, steering: number) {
   'worklet';

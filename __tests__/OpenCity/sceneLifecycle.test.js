@@ -1,13 +1,20 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
 import CityScene from '../../src/Games/OpenCity/CityScene';
+import {OUTFITS} from '../../src/Games/OpenCity/outfits';
 
 const mockModelMounted = jest.fn();
 const mockModelReleased = jest.fn();
+const mockWorkletEffect = jest.fn();
+let mockHero;
+let mockContext;
 
 beforeEach(() => {
   mockModelMounted.mockClear();
   mockModelReleased.mockClear();
+  mockWorkletEffect.mockClear();
+  mockHero = undefined;
+  mockContext = {};
 });
 
 jest.mock('react-native-filament', () => {
@@ -18,17 +25,48 @@ jest.mock('react-native-filament', () => {
     Skybox: ({colorInHex}) => ReactModule.createElement('NativeSkybox', {colorInHex}),
     EnvironmentalLight: ({intensity}) => ReactModule.createElement('NativeIndirectLight', {intensity}),
     Light: ({intensity}) => ReactModule.createElement('NativeDirectionalLight', {intensity}),
-    useFilamentContext: () => ({}),
+    useFilamentContext: () => mockContext,
     useSyncSharedValue: value => value,
-    useWorkletEffect: () => {},
-    useModel: () => {
+    useWorkletEffect: effect => mockWorkletEffect(effect),
+    useModel: source => {
       ReactModule.useEffect(() => {
         mockModelMounted();
         return () => mockModelReleased();
       }, []);
-      return {state: 'loading'};
+      return mockHero && source.uri === 'open-city/hero.glb'
+        ? {state: 'loaded', asset: mockHero} : {state: 'loading'};
     },
   };
+});
+
+test('wearing an outfit updates the player clothes and accessories without replacing the hero', () => {
+  const shirt = {setFloat4Parameter: jest.fn()};
+  const pants = {setFloat4Parameter: jest.fn()};
+  const body = {id: 1};
+  const sunglasses = {id: 2};
+  mockHero = {getFirstEntityByName: name => ({BaseHuman: body, Sunglasses: sunglasses})[name]};
+  mockContext = {
+    renderableManager: {getMaterialInstanceAt: (entity, index) => entity === body && (index === 3 ? shirt : pants)},
+    scene: {addEntity: jest.fn(), removeEntity: jest.fn()},
+  };
+  const props = {
+    initialPickup: null, initialLocation: null, allowSavedVehicle: false,
+    resumeHarborStage: 'pickup', performanceMode: false, renderingEnabled: false,
+    onAssetsLoaded: jest.fn(), onHud: jest.fn(),
+  };
+  let tree;
+  act(() => { tree = renderer.create(<CityScene {...props} equippedOutfit="track" />); });
+  mockWorkletEffect.mock.calls[0][0]();
+  expect(shirt.setFloat4Parameter).toHaveBeenCalledWith('baseColorFactor', OUTFITS.track.shirt);
+  expect(pants.setFloat4Parameter).toHaveBeenCalledWith('baseColorFactor', OUTFITS.track.pants);
+  expect(mockContext.scene.removeEntity).toHaveBeenCalledWith(sunglasses);
+
+  mockWorkletEffect.mockClear();
+  act(() => { tree.update(<CityScene {...props} equippedOutfit="original" />); });
+  mockWorkletEffect.mock.calls[0][0]();
+  expect(mockContext.scene.addEntity).toHaveBeenCalledWith(sunglasses);
+  expect(mockModelReleased).not.toHaveBeenCalled();
+  act(() => { tree.unmount(); });
 });
 
 test('the night cycle uses a black sky and keeps the scene lit', () => {

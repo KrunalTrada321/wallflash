@@ -6,6 +6,7 @@ import math
 import random
 import shutil
 import struct
+import tempfile
 import wave
 from collections import defaultdict
 from pathlib import Path
@@ -18,7 +19,7 @@ RUNTIME = OUT / "runtime/open-city"
 SCENE_MODELS = OUT / "scene"
 CITY = json.loads((ROOT / "src/Games/OpenCity/waterfront.json").read_text(encoding="utf-8"))
 EXPANSION = json.loads((ROOT / "src/Games/OpenCity/expansion.json").read_text(encoding="utf-8"))
-SUPERCARS = json.loads((ROOT / "src/Games/OpenCity/supercars.json").read_text(encoding="utf-8"))
+CHARACTER_SOURCES = ROOT / "assets/sources/open-city/characters"
 
 BOX_FACES = (
     ((0, 3, 2, 1), (0, 0, -1), 0.76),
@@ -563,7 +564,7 @@ def build_harbor(mesh):
     mesh.sign(dispatch["x"], 2.18, dispatch["z"] + 0.55, 3.1, "DISPATCH", facing=-1)
 
 
-def make_city():
+def make_city(include_buildings=False):
     mesh = Mesh()
     box = mesh.box
     rng = random.Random(332)
@@ -609,8 +610,9 @@ def make_city():
             if district["name"] != "Glass Quarter" or x % 2:
                 tree = broadleaf if x < 0 and (int(x) % 3) != 0 else palm
                 tree(mesh, x, 0.18, bottom - 4.5, rng.uniform(0.75, 1.12), rng.uniform(0, math.tau))
-    for index, data in enumerate(CITY["buildings"]):
-        building(mesh, data, index)
+    if include_buildings:
+        for index, data in enumerate(CITY["buildings"]):
+            building(mesh, data, index)
     build_harbor(mesh)
 
     for park in CITY["parks"][1:]:
@@ -711,227 +713,6 @@ def make_checkpoint():
     return mesh
 
 
-def supercar_parts(style):
-    key = style["id"]
-    family, paint, accent = style["family"], style["paint"], style["accent"]
-    length, width, roof = style["length"], style["width"], style["roof"]
-    half_l, half_w = length / 2, width / 2
-    wheel_radius = 0.335
-    rear_axle, front_axle = -length * 0.283, length * 0.267
-    chassis = Mesh()
-
-    def vector(a, b):
-        return tuple(to - origin for origin, to in zip(a, b))
-
-    def normal(a, b):
-        cross = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-        size = math.hypot(*cross)
-        return tuple(value / size for value in cross) if size else (0, 1, 0)
-
-    def panel(mesh, points, color, surface, vertex_normals=None):
-        n = normal(vector(points[0], points[1]), vector(points[0], points[2]))
-        mesh.face(points, n, color, surface, vertex_normals=vertex_normals)
-
-    def exterior(rings, material, smooth=False, roof_panels=False):
-        size = len(rings[0])
-        gradients = []
-        if smooth:
-            for r, ring in enumerate(rings):
-                gradients.append([
-                    normal(vector(ring[(i - 1) % size], ring[(i + 1) % size]),
-                           vector(rings[max(0, r - 1)][i], rings[min(r + 1, len(rings) - 1)][i]))
-                    for i in range(size)
-                ])
-        panel(chassis, tuple(reversed(rings[0])), paint if smooth else "#233740", material)
-        panel(chassis, rings[-1], paint if smooth else "#233740", material)
-        for r, (rear, front) in enumerate(zip(rings, rings[1:])):
-            for i in range(size):
-                j = (i + 1) % size
-                painted_roof = roof_panels and i in (2, 3) and 0 < r < len(rings) - 2
-                shade = paint if smooth or painted_roof else "#243b47"
-                surface = "car_paint" if painted_roof else material
-                if smooth and i in (0, 1, size - 1):
-                    shade, surface = "#27313c", "car_carbon"
-                normals = None if not smooth else (gradients[r][i], gradients[r][j], gradients[r + 1][j], gradients[r + 1][i])
-                panel(chassis, (rear[i], rear[j], front[j], front[i]), shade, surface, normals)
-
-    # Width, shoulder height and front overhang vary by silhouette.
-    nose, tail, hood, lip, glass_width = {
-        "tourer": (0.73, 0.91, 0.75, 0.56, 0.72),
-        "longtail": (0.61, 0.75, 0.65, 0.45, 0.62),
-        "track": (0.79, 0.94, 0.69, 0.41, 0.59),
-        "prototype": (0.81, 0.86, 0.55, 0.35, 0.48),
-        "wedge": (0.76, 0.98, 0.66, 0.40, 0.54),
-        "sculpted": (0.70, 0.85, 0.71, 0.49, 0.64),
-    }[family]
-    profile = [
-        (-1.00, tail * 0.94, 0.57), (-0.89, tail, 0.68), (-0.67, 1.00, 0.81),
-        (-0.55, 1.01, 0.85), (-0.37, 0.96, 0.78), (-0.16, 0.89, 0.72),
-        (0.10, 0.91, 0.70), (0.32, 0.95, hood + 0.04), (0.54, 1.00, hood + 0.09),
-        (0.68, 0.98, hood + 0.06), (0.81, 0.94 if family == "wedge" else 0.87, hood),
-        (0.93, nose * 1.05, lip + 0.12), (1.00, nose, lip),
-    ]
-
-    def sculpt(t, a, b, c, d):
-        return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
-
-    sections = []
-    for i, (rear, front) in enumerate(zip(profile, profile[1:])):
-        a, d = profile[max(0, i - 1)], profile[min(i + 2, len(profile) - 1)]
-        for step in range(3):
-            f = step / 3
-            sections.append((rear[0] + (front[0] - rear[0]) * f,
-                             sculpt(f, a[1], rear[1], front[1], d[1]),
-                             sculpt(f, a[2], rear[2], front[2], d[2])))
-    sections.append(profile[-1])
-    body = []
-    for nz, span, top in sections:
-        z, belt = nz * half_l, span * half_w
-        axle_gap = min(abs(z - rear_axle), abs(z - front_axle))
-        arch = 0.26
-        if axle_gap < 0.405:
-            arch = max(arch, wheel_radius + math.sqrt(0.405 ** 2 - axle_gap ** 2))
-            top = max(top, arch + 0.055)
-        ring = [
-            (-belt * 0.75, 0.19), (belt * 0.75, 0.19), (belt * 0.96, arch),
-            (belt, max(arch + 0.01, top - 0.12)), (belt * 0.86, top - 0.016), (belt * 0.59, top + 0.012),
-            (-belt * 0.59, top + 0.012), (-belt * 0.86, top - 0.016),
-            (-belt, max(arch + 0.01, top - 0.12)), (-belt * 0.96, arch),
-        ]
-        body.append([(x, y, z) for x, y in ring])
-    exterior(body, "car_paint", smooth=True)
-
-    shift = style["cabin"]
-    cabin_stretch = {"tourer": 1.10, "longtail": 0.86, "track": 0.99, "prototype": 0.72, "wedge": 1.03, "sculpted": 0.92}[family]
-    canopy = []
-    for z, base, crown, top in (
-        (-1.18, 0.97, 0.91, 0.83), (-0.92, 1.00, 0.92, roof * 0.94),
-        (-0.62, 0.98, 1.00, roof), (-0.26, 0.98, 1.00, roof * 0.998),
-        (0.19, 0.96, 0.94, roof * 0.95), (0.48, 0.91, 0.95, roof * 0.85), (0.80, 0.90, 0.91, hood + 0.045),
-    ):
-        wb, wt = base * glass_width * half_w, crown * glass_width * half_w * 0.83
-        bottom = 0.70 if family == "prototype" else 0.746
-        top = max(top, bottom + 0.04)
-        z = z * cabin_stretch + shift
-        canopy.append([(-wb, bottom, z), (wb, bottom, z), (wt, top - 0.025, z),
-                       (wt * 0.68, top, z), (-wt * 0.68, top, z), (-wt, top - 0.025, z)])
-    exterior(canopy, "car_window", roof_panels=True)
-    for rear, front in zip(body, body[1:]):
-        if rear[5][2] < 0.88 or front[5][2] > half_l - 0.12:
-            continue
-        # Hood recesses follow the loft instead of sitting above the paint.
-        for side in (-1, 1):
-            inset = 0.056 if family in {"longtail", "tourer"} else 0.106
-            x0, y0, z0 = rear[5]
-            x1, y1, z1 = front[5]
-            f = 0.68 if family in {"prototype", "track"} else 0.42
-            points = [(side * (f * x0), y0 + 0.006, z0), (side * (f * x1), y1 + 0.006, z1),
-                      (side * (f * x1 + inset), y1 + 0.006, z1), (side * (f * x0 + inset), y0 + 0.006, z0)]
-            panel(chassis, points[::side], accent if family == "prototype" else "#23313e", "car_carbon")
-    for side in (-1, 1):
-        # Rocker, door intake, glazed pillar and mirror.
-        panel(chassis, [(side * half_w * x, y, z) for x, y, z in (
-            (0.90, 0.32, -0.87), (0.89, 0.39, 0.75), (0.86, 0.51, 0.43), (0.92, 0.56, -0.74),
-        )][::side], "#161e28", "car_carbon")
-        chassis.box(side * half_w * 0.95, 0.552, -0.13, 0.035, 0.024, 0.17, "#62717a", "metal")
-        chassis.box(side * half_w * 0.82, 0.78, 0.41 + shift, 0.28, 0.08, 0.09, "#233844", "car_carbon")
-        chassis.box(side * half_w * 0.96, 0.82, 0.40 + shift, 0.16, 0.072, 0.16, paint, "car_paint")
-        # Front splitter, brake inlet and trailing diffuser fins.
-        chassis.box(side * half_w * 0.75, 0.225, half_l - 0.20, 0.31, 0.10, 0.17, "#17212a", "car_carbon")
-        for blade in range(3):
-            chassis.box(side * (0.17 + blade * 0.22), 0.183, -half_l + 0.055, 0.033, 0.100, 0.32, "#283139", "car_carbon")
-        if family in {"track", "prototype", "wedge"}:
-            for row in range(3):
-                chassis.box(side * half_w * 0.75, hood + 0.038, front_axle - 0.21 + row * 0.098,
-                            0.18, 0.012, 0.045, "#20292d", "car_carbon")
-        if family in {"prototype", "track"}:
-            for step in range(4):
-                chassis.box(side * half_w * 0.63, 0.688 - step * 0.025, -half_l + 0.22 + step * 0.135,
-                            0.25, 0.016, 0.06, "#26303a", "car_carbon")
-        if family == "wedge":
-            panel(chassis, [(side * half_w * x, y, z) for x, y, z in (
-                (0.97, 0.33, -0.93), (0.94, 0.45, -0.39), (0.96, 0.65, -0.78), (0.99, 0.67, -1.03),
-            )][::side], "#202a36", "car_carbon")
-
-    front_z, rear_z = half_l + 0.006, -half_l - 0.009
-    chassis.box(0, 0.228, half_l - 0.095, width * nose * 0.90, 0.036, 0.35, "#171f29", "car_carbon")
-    chassis.box(0, 0.28, front_z, width * nose * 0.73, 0.127, 0.04, "#101821", "car_carbon")
-    for grille in range(-3, 4):
-        chassis.box(grille * width * 0.067, 0.29, front_z + 0.025, 0.018, 0.089, 0.024, "#28343c", "metal")
-    chassis.box(0, 0.22, rear_z, width * tail * 0.77, 0.105, 0.09, "#171f29", "car_carbon")
-    for side in (-1, 1):
-        if style["lights"] == "quad":
-            for light in range(3):
-                chassis.box(side * (0.43 + light * 0.112) * half_w, lip - 0.058, front_z + 0.027,
-                            0.070, 0.045, 0.042, "#dce9fa", "car_head")
-        elif style["lights"] == "round":
-            for center in (side * half_w * 0.61,):
-                angles = [i * math.tau / 16 for i in range(16)]
-                lens = [(center + math.sin(a) * 0.094, lip - 0.019 + math.cos(a) * 0.063, front_z + 0.025) for a in angles]
-                panel(chassis, lens[::-1], "#ecf3fc", "car_head")
-        else:
-            panel(chassis, [(side * x * half_w, y, z) for x, y, z in (
-                (0.41, lip - 0.055, front_z + 0.027), (0.70, lip - 0.066, front_z + 0.017),
-                (0.83, lip + 0.056, front_z - 0.205), (0.47, lip + 0.031, front_z - 0.14),
-            )][::side], "#dbf7ff", "car_head")
-        if style["lights"] != "strip":
-            for row in range(2 if style["lights"] == "split" else 1):
-                chassis.box(side * half_w * 0.61, 0.485 - row * 0.052, rear_z, width * 0.20 - row * 0.076,
-                            0.033, 0.053, "#f52046", "car_tail")
-    if style["lights"] == "strip":
-        chassis.box(0, 0.496, rear_z, width * tail * 0.9, 0.034, 0.052, "#ec244b", "car_tail")
-    for pipe in style["exhausts"]:
-        y = style["exhaustY"]
-        for i in range(14):
-            a, b = [i * math.tau / 14, (i + 1) * math.tau / 14]
-            def rim(angle, radius, z):
-                return pipe + math.cos(angle) * radius, y + math.sin(angle) * radius, z
-            panel(chassis, [rim(a, 0.065, rear_z - 0.06), rim(a, 0.046, rear_z - 0.06),
-                            rim(b, 0.046, rear_z - 0.06), rim(b, 0.065, rear_z - 0.06)], "#8b9ba6", "metal")
-            panel(chassis, [rim(a, 0.046, rear_z - 0.06), rim(a, 0.039, rear_z + 0.024),
-                            rim(b, 0.039, rear_z + 0.024), rim(b, 0.046, rear_z - 0.06)], "#27303b", "car_carbon")
-        panel(chassis, [rim(i * math.tau / 14, 0.040, rear_z + 0.025) for i in reversed(range(14))], "#13181e", "car_carbon")
-
-    if style["wing"]:
-        y = 0.68 + style["wing"]
-        for side in (-1, 1):
-            chassis.box(side * half_w * 0.53, 0.65, -half_l * 0.78, 0.075, y - 0.65, 0.16, "#222c37", "car_carbon")
-            chassis.box(side * half_w * 0.97, y - 0.04, -half_l * 0.78, 0.035, 0.18, 0.32, accent, "car_paint")
-        chassis.box(0, y, -half_l * 0.78, width * 0.98, 0.054, 0.29, "#26313d", "car_carbon")
-        chassis.box(0, y + 0.047, -half_l * 0.84, width * 0.9, 0.012, 0.035, accent, "car_paint")
-
-    parts = [(key, chassis, None, None)]
-    for side, side_name in ((-1, "l"), (1, "r")):
-        for axle, prefix in ((front_axle, "f"), (rear_axle, "r")):
-            slot = key + "_" + prefix + side_name
-            wheel = Mesh()
-            for i in range(24):
-                a, b = (j * math.tau / 24 for j in (i, i + 1))
-                def circle(angle, radius, inset):
-                    return inset * side, math.cos(angle) * radius, math.sin(angle) * radius
-                for outer_r, inner_r, outer_x, inner_x, color, surface in (
-                    (0.335, 0.335, 0.085, -0.147, "#21252d", "car_rubber"),
-                    (0.335, 0.268, 0.085, 0.119, "#292d35", "car_rubber"),
-                    (0.268, 0.210, 0.119, 0.119, "#667786", "metal"),
-                    (0.207, 0.045, 0.107, 0.115, "#222832", "car_carbon"),
-                ):
-                    points = [circle(a, outer_r, outer_x), circle(b, outer_r, outer_x),
-                              circle(b, inner_r, inner_x), circle(a, inner_r, inner_x)]
-                    panel(wheel, points[::side], color, surface)
-                if i % 4 == 0:
-                    spoke = [circle(a, 0.231, 0.125), circle(b, 0.225, 0.125),
-                             circle(b + 0.19, 0.057, 0.13), circle(a + 0.11, 0.057, 0.13)]
-                    panel(wheel, spoke[::side], "#c6d1d6", "metal")
-            parts.append((slot + "_turn", Mesh(), key, [side * half_w * 0.9, wheel_radius + 0.013, axle]))
-            parts.append((slot + "_spin", wheel, slot + "_turn", None))
-    return parts
-
-
-def write_supercar_fleet():
-    parts = [part for style in SUPERCARS for part in supercar_parts(style)]
-    Mesh().write("supercar_fleet", parts=parts, copies={"owned_apex": "apex", "owned_touring": "coastline"})
-
-
 def make_nitro_flame():
     mesh = Mesh()
     for scale, rings in (
@@ -1016,7 +797,7 @@ def make_shot_flash():
 
 def add_character_actions(name):
     """Add upper-body clips to the bundled character rig."""
-    path = RUNTIME / (name + ".glb")
+    path = CHARACTER_SOURCES / (name + ".glb")
     asset = path.read_bytes()
     json_length = struct.unpack_from("<I", asset, 12)[0]
     scene = json.loads(asset[20:20 + json_length])
@@ -1189,34 +970,6 @@ def add_character_actions(name):
     description += b" " * (-len(description) % 4)
     path.write_bytes(struct.pack("<4sIIII", b"glTF", 2, 28 + len(description) + len(data), len(description), 0x4E4F534A)
                      + description + struct.pack("<II", len(data), 0x004E4942) + data)
-
-
-def make_scooter():
-    mesh = Mesh()
-    mesh.box(0, 0.31, -0.16, 0.54, 0.28, 1.23, "#c77b58", "sports_paint")
-    mesh.box(0, 0.61, -0.58, 0.38, 0.11, 0.49, "#252a31")
-    mesh.box(0, 0.43, 0.53, 0.14, 0.58, 0.15, "#778b94", "metal")
-    mesh.box(0, 0.98, 0.51, 0.66, 0.056, 0.10, "#313946")
-    for z in (-0.74, 0.73):
-        mesh.tube((0, 0.05, z), (0, 0.47, z), 0.21, 0.21, "#29313c")
-        mesh.box(0, 0.07, z, .19, .34, .42, "#292929")
-    mesh.box(0.24, 0.27, -0.84, 0.11, 0.09, 0.35, "#343c47", "metal")
-    return mesh
-
-
-def make_pickup():
-    mesh = Mesh()
-    mesh.box(0, 0.38, 0, 1.96, 0.55, 4.72, "#3f826f", "sports_paint")
-    mesh.box(0, 0.93, 0.37, 1.73, 0.62, 1.65, "#314958", "glass")
-    mesh.box(0, 1.55, 0.37, 1.79, 0.09, 1.7, "#569180", "sports_paint")
-    for x in (-0.89, 0.89):
-        mesh.box(x, 0.91, -1.45, 0.19, 0.34, 1.57, "#427d6c")
-        for z in (-1.5, 1.5):
-            mesh.box(x, .04, z, .31, .72, .72, "#272733")
-            mesh.box(x * 1.19, .25, z, .038, .29, .31, "#99adb4", "metal")
-        mesh.box(x * .72, .61, 2.37, .39, .11, .04, "#fff5cd", "lamp")
-    mesh.box(0.66, 0.28, -2.35, 0.12, 0.10, 0.14, "#56636a", "metal")
-    return mesh
 
 
 def make_speedboat():
@@ -1573,17 +1326,21 @@ if __name__ == "__main__":
     RUNTIME.mkdir(parents=True, exist_ok=True)
     SCENE_MODELS.mkdir(parents=True, exist_ok=True)
     city = make_city()
-    city.write("city_block", chunk_size=112)
+    # Downloaded building meshes are combined with this ground in the Node city builder.
+    # Do not overwrite the final city_block.glb with an incomplete ground-only model.
+    world_workspace = Path(tempfile.mkdtemp(prefix="wallflash-city-"))
+    city.write("city_ground", chunk_size=112, output=world_workspace)
+    print(f"City ground: {world_workspace / 'city_ground.glb'}")
+    print("Finish with: node scripts/prepare_open_city_world.mjs <tools-workspace> --ground <path-above>")
+    from build_open_city_stunts import build_stunts
+    build_stunts().write("stunt_ramps", output=SCENE_MODELS)
     make_checkpoint().write("checkpoint", unlit=True)
-    write_supercar_fleet()
     finish_ferrari_glass()
     make_nitro_flame().write("nitro_flame", unlit=True)
     make_service_rifle().write("service_rifle")
     make_shot_trace().write("shot_trace", unlit=True)
     make_shot_flash().write("shot_flash", unlit=True)
     make_mission_ring().write("mission_ring", unlit=True)
-    make_scooter().write("dispatch_scooter")
-    make_pickup().write("dispatch_pickup")
     make_speedboat().write("dispatch_boat")
     make_helicopter().write("dispatch_helicopter")
     make_rotor().write("helicopter_rotor")

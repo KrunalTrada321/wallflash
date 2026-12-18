@@ -18,6 +18,8 @@ const io = new NodeIO()
   .registerDependencies({'draco3d.decoder': await createDecoderModule()});
 const output = fileURLToPath(new URL('../src/assets/game/open-city/runtime/open-city/', import.meta.url));
 await mkdir(output, {recursive: true});
+const characterSources = fileURLToPath(new URL('../assets/sources/open-city/characters/', import.meta.url));
+await mkdir(characterSources, {recursive: true});
 
 function wrapScene(document, name) {
   const scene = document.getRoot().listScenes()[0];
@@ -237,6 +239,6 @@ for (const [source, target, height] of [
     .setTranslation([-(min[0] + max[0]) * scale / 2, -min[1] * scale, -(min[2] + max[2]) * scale / 2]);
   if (target === 'hero.glb') styleHero(character);
   await character.transform(prune());
-  await io.write(resolve(output, target), character);
+  await io.write(resolve(characterSources, target), character);
   console.log(source, 'bounds', min, max, 'scale', scale);
 }

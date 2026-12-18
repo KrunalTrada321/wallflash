@@ -1,7 +1,8 @@
 import city from './waterfront.json';
+import ownedCars from './ownedCars.json';
 import highlands from './highlands.json';
 import expansion from './expansion.json';
-import {BIKES, type BikeId} from './bikes';
+import {BIKES, isBike, type BikeId} from './bikes';
 
 export type Point = {x: number; z: number};
 export type Parking = Point & {yaw: number};
@@ -25,12 +26,19 @@ export const VEHICLES: Record<VehicleId, {name: string; mode: VehicleMode; price
   cruiser: {...BIKES.cruiser, mode: 'road'},
   apexBike: {...BIKES.apexBike, mode: 'road'},
   cometBike: {...BIKES.cometBike, mode: 'road'},
-  touring: {name: 'Touring Coupe', mode: 'road', price: 700, speed: 36, unlock: 'ferry'},
-  pickup: {name: 'Service Pickup', mode: 'road', price: 1000, speed: 29, unlock: 'service'},
-  apex: {name: 'Apex Supercar', mode: 'road', price: 1850, speed: 48, unlock: 'switchback'},
+  touring: {name: ownedCars.touring.name, mode: 'road', price: 700, speed: 36, unlock: 'ferry'},
+  pickup: {name: ownedCars.pickup.name, mode: 'road', price: 1000, speed: 29, unlock: 'service'},
+  apex: {name: ownedCars.apex.name, mode: 'road', price: 1850, speed: 48, unlock: 'switchback'},
   boat: {name: 'Harbor Speedboat', mode: 'boat', price: 1500, speed: 24, unlock: 'rough-water'},
   helicopter: {name: 'Harbor Helicopter', mode: 'air', price: 3200, speed: 31, unlock: 'rooftop'},
 };
+export function vehicleLength(id: VehicleId) {
+  'worklet';
+  if (id === 'touring' || id === 'pickup' || id === 'apex') return ownedCars[id].length;
+  if (isBike(id)) return BIKES[id].length;
+  return 4.56;
+}
+
 export const VEHICLE_IDS = Object.keys(VEHICLES) as VehicleId[];
 
 export type Objective = Point & {label: string; mode: 'foot' | VehicleMode; kind: 'interact' | 'gate' | 'stop'};

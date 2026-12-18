@@ -1,6 +1,23 @@
 // Keep frame recovery and crowd selection allocation-free on the render worklet.
 export const MAX_FRAME_DELTA = 4 / 60;
 
+export function animationInView(
+  x: number,
+  y: number,
+  z: number,
+  eye: readonly number[],
+  target: readonly number[],
+) {
+  'worklet';
+  const forwardX = target[0] - eye[0];
+  const forwardY = target[1] - eye[1];
+  const forwardZ = target[2] - eye[2];
+  const dot = (x - eye[0]) * forwardX + (y - eye[1]) * forwardY + (z - eye[2]) * forwardZ;
+  // Only skip actors entirely behind the camera, with a two-metre bounds margin.
+  // This remains conservative when looking down from a rooftop or flying vehicle.
+  return dot >= 0 || dot * dot <= 4 * (forwardX * forwardX + forwardY * forwardY + forwardZ * forwardZ);
+}
+
 export function frameDelta(seconds: number, reset = false) {
   'worklet';
   // Discard the first interval after resume; cap stalls without halting a slow device.
@@ -29,72 +46,56 @@ export function selectCrowd(
   slots: number[],
   candidates: number[],
   distances: number[],
+  modelCount = 2,
+  visibleLimit = perModel * modelCount,
 ) {
   'worklet';
-  let male = 0;
-  let female = 0;
+  // Keep nearest candidates for each design, then select the nearest visible crowd.
+  for (let slot = 0; slot < slots.length; slot += 1) {
+    candidates[slot] = -1;
+    distances[slot] = Infinity;
+  }
   const rangeSquared = range * range;
   for (let index = 0; index < people.length; index += 1) {
-    const dx = people[index].x - x;
-    const dz = people[index].z - z;
+    const dx = people[index].x - x, dz = people[index].z - z;
     const distance = dx * dx + dz * dz;
-    if (distance >= rangeSquared) {
-      continue;
-    }
+    if (distance >= rangeSquared) continue;
     const score = distance - (visible[index] ? 32 : 0);
-    const side = index % 2;
-    const count = side === 0 ? male : female;
-    let position = Math.min(count, perModel - 1);
-    if (count === perModel && score >= distances[position * 2 + side]) {
-      continue;
+    const model = index % modelCount;
+    let rank = perModel - 1;
+    if (score >= distances[rank * modelCount + model]) continue;
+    while (rank > 0 && score < distances[(rank - 1) * modelCount + model]) {
+      candidates[rank * modelCount + model] = candidates[(rank - 1) * modelCount + model];
+      distances[rank * modelCount + model] = distances[(rank - 1) * modelCount + model];
+      rank -= 1;
     }
-    while (position > 0 && score < distances[(position - 1) * 2 + side]) {
-      candidates[position * 2 + side] = candidates[(position - 1) * 2 + side];
-      distances[position * 2 + side] = distances[(position - 1) * 2 + side];
-      position -= 1;
-    }
-    candidates[position * 2 + side] = index;
-    distances[position * 2 + side] = score;
-    if (side === 0) {
-      male = Math.min(perModel, count + 1);
-    } else {
-      female = Math.min(perModel, count + 1);
-    }
+    candidates[rank * modelCount + model] = index;
+    distances[rank * modelCount + model] = score;
   }
-  // Worklets Core shares arrays by index. Its array proxy omits methods such as fill and includes.
-  for (let index = 0; index < visible.length; index += 1) {
-    visible[index] = false;
-  }
-  for (let side = 0; side < 2; side += 1) {
-    const count = side === 0 ? male : female;
-    for (let rank = 0; rank < count; rank += 1) {
-      visible[candidates[rank * 2 + side]] = true;
+  for (let index = 0; index < visible.length; index += 1) visible[index] = false;
+  for (let selected = 0; selected < visibleLimit; selected += 1) {
+    let best = -1;
+    for (let slot = 0; slot < slots.length; slot += 1) {
+      if (candidates[slot] >= 0 && (best < 0 || distances[slot] < distances[best])) best = slot;
     }
+    if (best < 0) break;
+    visible[candidates[best]] = true;
+    candidates[best] = -1;
   }
-  // Retain each selected person's model to avoid animation/identity popping.
+  // Retain identity and animation state when nearby people remain selected.
   for (let slot = 0; slot < slots.length; slot += 1) {
-    if (slots[slot] >= 0 && !visible[slots[slot]]) {
-      slots[slot] = -2;
-    }
+    if (slots[slot] >= 0 && !visible[slots[slot]]) slots[slot] = -2;
   }
-  for (let side = 0; side < 2; side += 1) {
-    const count = side === 0 ? male : female;
-    for (let rank = 0; rank < count; rank += 1) {
-      const index = candidates[rank * 2 + side];
-      let existingSlot = side;
-      while (existingSlot < slots.length && slots[existingSlot] !== index) {
-        existingSlot += 2;
-      }
-      if (existingSlot < slots.length) {
-        continue;
-      }
-      for (let slot = side; slot < slots.length; slot += 2) {
-        if (slots[slot] >= 0) {
-          continue;
-        }
-        slots[slot] = index;
-        break;
-      }
+  for (let index = 0; index < people.length; index += 1) {
+    if (!visible[index]) continue;
+    const model = index % modelCount;
+    let found = false;
+    for (let slot = model; slot < slots.length; slot += modelCount) {
+      if (slots[slot] === index) {found = true; break;}
+    }
+    if (found) continue;
+    for (let slot = model; slot < slots.length; slot += modelCount) {
+      if (slots[slot] < 0) {slots[slot] = index; break;}
     }
   }
 }

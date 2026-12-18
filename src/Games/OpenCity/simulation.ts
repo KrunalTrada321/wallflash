@@ -1,9 +1,10 @@
 import city from './waterfront.json';
+import {stuntHeight} from './drivingTerrain';
 import highlands from './highlands.json';
 import expansion from './expansion.json';
 import {BIKES, isBike} from './bikes';
 import type {SavedLocation} from './progress';
-import {AIR_PADS, CAMPAIGN, isIsland, LANDING_PADS, VEHICLES, WATER_DOCKS, type MissionId, type Parking, type VehicleId} from './campaign';
+import {AIR_PADS, CAMPAIGN, isIsland, LANDING_PADS, VEHICLES, WATER_DOCKS, vehicleLength, type MissionId, type Parking, type VehicleId} from './campaign';
 
 export const DELIVERY_SECONDS = 90;
 export const SIMULATION_STEP = 1 / 60;
@@ -80,12 +81,20 @@ export function createWorld(harborStage: HarborStage = 'pickup', pickup: Persona
     carYaw: pickup ? pickup.yaw : heading,
     vehicle: pickup ? pickup.vehicle : 'ferrari' as VehicleId,
     altitude: 0,
+    roadY: groundHeight(pickup ? pickup.x : resumeAtMall ? harbor.bay.x : city.parking.x,
+      pickup ? pickup.z : resumeAtMall ? harbor.bay.z : city.parking.z),
+    roadVelocityY: 0,
+    roadAirborne: false,
+    roadFlightYaw: heading,
+    roadPitch: 0,
+    roadSuspension: 0,
+    roadSuspensionSpeed: 0,
     loanerReturn: null as PersonalVehicle | null,
     trafficReturn: null as PersonalVehicle | null,
     trafficSeat: -1,
     roadTopSpeed: 0,
     roadGrip: 1,
-    roadLength: pickup && isBike(pickup.vehicle) ? BIKES[pickup.vehicle].length : 4.56,
+    roadLength: vehicleLength(pickup ? pickup.vehicle : 'ferrari'),
     speed: 0,
     steering: 0,
     bikeCharge: 1,
@@ -190,6 +199,11 @@ export function freeSpace(x: number, z: number, radius: number, allowWater = fal
 }
 
 export function groundHeight(x: number, z: number) {
+  'worklet';
+  return baseGroundHeight(x, z) + stuntHeight(x, z);
+}
+
+function baseGroundHeight(x: number, z: number) {
   'worklet';
   if (isIsland(x, z)) return 0.18;
   if (x > city.bounds.east) return city.water.surface - 1.0;
@@ -312,10 +326,11 @@ export function settleAircraft(x: number, z: number, altitude: number, dt: numbe
 export function restoreLocation(world: World, location: SavedLocation, allowVehicle: boolean) {
   'worklet';
   if (!location.walking && allowVehicle && (VEHICLES[location.vehicle].mode !== 'air' || location.altitude <= 62)) {
-    if (VEHICLES[location.vehicle].mode === 'road' && !carFits(location.x, location.z, location.yaw, [], null, isBike(location.vehicle) ? BIKES[location.vehicle].length : 4.56)) return false;
+    if (VEHICLES[location.vehicle].mode === 'road' && !carFits(location.x, location.z, location.yaw, [], null, vehicleLength(location.vehicle))) return false;
     world.vehicle = location.vehicle;
-    world.roadLength = isBike(location.vehicle) ? BIKES[location.vehicle].length : location.vehicle === 'pickup' ? 4.72 : 4.56;
+    world.roadLength = vehicleLength(location.vehicle);
     world.carX = location.x; world.carZ = location.z; world.carYaw = location.yaw;
+    resetRoadMotion(world);
     world.altitude = VEHICLES[location.vehicle].mode === 'air' ? location.altitude : 0;
     world.walking = false;
     world.speed = 0;
@@ -431,8 +446,9 @@ function exitVehicle(world: World) {
   'worklet';
   world.exitRequested = false;
   const mode = VEHICLES[world.vehicle].mode;
-  if (mode === 'air') {
-    const altitude = Math.max(0.18, groundHeight(world.carX, world.carZ)) + world.altitude;
+  if (mode === 'road' && world.roadAirborne) {world.exitRequested = true; return;}
+  if (mode === 'air' || mode === 'road' && world.roadY > groundHeight(world.carX, world.carZ) + 0.8) {
+    const altitude = mode === 'road' ? world.roadY : Math.max(0.18, groundHeight(world.carX, world.carZ)) + world.altitude;
     let exitX = world.carX;
     let exitZ = world.carZ;
     for (const side of [1, -1]) {
@@ -538,7 +554,8 @@ function parkVehicle(world: World, vehicle: VehicleId, place: Parking & {altitud
   world.boostTicks = 0;
   world.roadTopSpeed = 0;
   world.roadGrip = 1;
-  world.roadLength = isBike(vehicle) ? BIKES[vehicle].length : vehicle === 'pickup' ? 4.72 : 4.56;
+  world.roadLength = vehicleLength(vehicle);
+  resetRoadMotion(world);
 }
 
 export function restorePersonalVehicle(world: World, traffic: TrafficCar[]) {
@@ -591,7 +608,7 @@ export function missionCanStart(world: World, id: MissionId) {
   const spot = CAMPAIGN[id].start;
   const x = world.walking ? world.heroX : world.carX;
   const z = world.walking ? world.heroZ : world.carZ;
-  return world.mission !== 'running' && !world.swimming && world.altitude < 0.55 && world.lift < 0.3 &&
+  return world.mission !== 'running' && !world.swimming && !world.roadAirborne && world.altitude < 0.55 && world.lift < 0.3 &&
     (world.walking || Boolean(CAMPAIGN[id].loaner)) &&
     Math.abs(world.speed) < 1.4 && Math.hypot(spot.x - x, spot.z - z) < (world.walking ? 4 : 5);
 }
@@ -648,6 +665,7 @@ export function startCampaign(world: World, id: MissionId, attempt: number, chec
       world.carX = spot.x;
       world.carZ = spot.z;
       world.carYaw = Math.atan2(next.x - spot.x, next.z - spot.z);
+      resetRoadMotion(world);
       if (VEHICLES[world.vehicle].mode === 'air') world.altitude = 14;
     }
   } else if (resume) {
@@ -668,7 +686,7 @@ export function dispatchVehicle(world: World, vehicle: VehicleId, traffic: Traff
   if (!world.walking || world.mission === 'running') return false;
   const mode = VEHICLES[vehicle].mode;
   const candidates = mode === 'air' ? AIR_PADS : mode === 'boat' ? WATER_DOCKS : roadPickups;
-  const length = isBike(vehicle) ? BIKES[vehicle].length : vehicle === 'pickup' ? 4.72 : 4.56;
+  const length = vehicleLength(vehicle);
   const parkedTraffic = world.trafficSeat >= 0 ? {x: world.carX, z: world.carZ} : null;
   let best: Parking | undefined;
   let nearest = Infinity;
@@ -697,6 +715,7 @@ export function canAdvanceJob(world: World) {
   const x = world.walking ? world.heroX : world.carX;
   const z = world.walking ? world.heroZ : world.carZ;
   if (mode !== target.mode || Math.hypot(x - target.x, z - target.z) > (mode === 'foot' ? 2.8 : mode === 'air' ? 10 : 5.2)) return false;
+  if (mode === 'road' && world.roadAirborne) return false;
   if (target.kind === 'stop') return Math.abs(world.speed) < 1.35 && world.altitude < 0.55;
   return mode !== 'air' || world.altitude > 5;
 }
@@ -720,6 +739,86 @@ export function startNitro(world: World) {
   return true;
 }
 
+const ROAD_GRAVITY = 18;
+
+function resetRoadMotion(world: World) {
+  'worklet';
+  world.roadY = roadSupport(world.carX, world.carZ, world.carYaw, world.roadLength);
+  world.roadVelocityY = 0;
+  world.roadAirborne = false;
+  world.roadPitch = 0;
+  world.roadSuspension = 0;
+  world.roadSuspensionSpeed = 0;
+}
+
+function roadSupport(x: number, z: number, yaw: number, length: number, elevation = -Infinity) {
+  'worklet';
+  const axle = Math.min(1.45, length * 0.28);
+  const dx = Math.sin(yaw) * axle, dz = Math.cos(yaw) * axle;
+  const ground = groundHeight(x, z);
+  const roof = Number.isFinite(elevation) ? ground + roofLift(x, z, elevation) : ground;
+  return Math.max(roof, (groundHeight(x + dx, z + dz) + groundHeight(x - dx, z - dz)) * 0.5);
+}
+
+function settleSuspension(world: World, dt: number) {
+  'worklet';
+  world.roadSuspensionSpeed += (-100 * world.roadSuspension - 15 * world.roadSuspensionSpeed) * dt;
+  world.roadSuspension = Math.max(-0.12, Math.min(0.12, world.roadSuspension + world.roadSuspensionSpeed * dt));
+}
+
+function flyRoadVehicle(world: World, steer: number, dt: number, traffic: readonly TrafficPosition[], people: readonly PersonPosition[]) {
+  'worklet';
+  // Momentum carries the car along its launch direction. Pedals do not brake or
+  // accelerate a car in the air; steering supplies a small amount of air control.
+  world.speed *= Math.exp(-0.015 * dt);
+  const dx = Math.sin(world.roadFlightYaw) * world.speed * dt;
+  const dz = Math.cos(world.roadFlightYaw) * world.speed * dt;
+  const y = world.roadY + world.roadVelocityY * dt - 0.5 * ROAD_GRAVITY * dt * dt;
+  world.roadVelocityY -= ROAD_GRAVITY * dt;
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.35));
+  let blocked = false;
+  const halfLength = world.roadLength * 0.45;
+  const sideWidth = world.roadLength < 3 ? 0.45 : 0.95;
+  const originX = world.carX, originZ = world.carZ;
+  for (let step = 1; step <= steps && !blocked; step += 1) {
+    const t = step / steps, x = originX + dx * t, z = originZ + dz * t;
+    const bottom = world.roadY + (y - world.roadY) * t;
+    if (x < expansion.westLimit + 2 || x > expansion.eastLimit - 2 || z < city.bounds.north + 2 || z > city.bounds.south - 2) {blocked = true; break;}
+    for (let corner = 0; corner < 4; corner += 1) {
+      const along = corner < 2 ? halfLength : -halfLength, side = corner % 2 ? sideWidth : -sideWidth;
+      const cx = x + Math.sin(world.carYaw) * along + Math.cos(world.carYaw) * side;
+      const cz = z + Math.cos(world.carYaw) * along - Math.sin(world.carYaw) * side;
+      // Ground contact is handled below; this sweep catches buildings and barriers.
+      if (!cameraClearance(cx, Math.max(bottom + 0.7, groundHeight(cx, cz) + 0.35), cz)) {blocked = true; break;}
+    }
+    if (!blocked) {
+      // Advance in small segments to avoid tunnelling through thin walls.
+      world.carX = x;
+      world.carZ = z;
+    }
+  }
+  if (blocked) world.speed = 0;
+  const floor = roadSupport(world.carX, world.carZ, world.carYaw, world.roadLength, world.roadY + 0.2);
+  world.roadY = Math.max(floor, y);
+  world.carYaw -= steer * dt * 0.18;
+  const targetPitch = -Math.atan2(world.roadVelocityY * Math.sign(world.speed || 1), Math.max(9, Math.abs(world.speed)));
+  world.roadPitch += (targetPitch - world.roadPitch) * (1 - Math.exp(-3.5 * dt));
+  if (y <= floor && (world.roadVelocityY <= 0 || floor > y + 0.08)) {
+    const impact = Math.max(0, -world.roadVelocityY);
+    const backup = world.trafficReturn;
+    if (floor < groundHeight(world.carX, world.carZ) + 1.4 &&
+      !carFits(world.carX, world.carZ, world.carYaw, traffic, backup, world.roadLength, people)) world.speed = 0;
+    world.speed *= Math.max(0.65, 1 - impact * 0.012);
+    world.roadVelocityY = 0;
+    world.roadAirborne = false;
+    const front = groundHeight(world.carX + Math.sin(world.carYaw) * 1.2, world.carZ + Math.cos(world.carYaw) * 1.2);
+    const rear = groundHeight(world.carX - Math.sin(world.carYaw) * 1.2, world.carZ - Math.cos(world.carYaw) * 1.2);
+    world.roadPitch = Math.atan2(rear - front, 2.4);
+    world.roadSuspensionSpeed = -Math.min(2.2, impact * 0.12);
+  }
+  settleSuspension(world, dt);
+}
+
 function drive(world: World, steer: number, gas: number, brake: number, level: number, dt: number, traffic: readonly TrafficPosition[], people: readonly PersonPosition[]) {
   'worklet';
   const bike = isBike(world.vehicle) ? BIKES[world.vehicle] : null;
@@ -731,6 +830,12 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
   } else {
     world.nitro = Math.min(1, world.nitro + dt / 7);
   }
+  if (world.roadAirborne) {
+    flyRoadVehicle(world, steer, dt, traffic, people);
+    return;
+  }
+  const oldGround = roadSupport(world.carX, world.carZ, world.carYaw, world.roadLength, world.roadY + 0.2);
+  world.roadY = oldGround;
   let speed = world.speed;
 
   if (world.exitRequested) {
@@ -765,8 +870,13 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
   const backup = world.trafficReturn;
   const parked = backup && VEHICLES[backup.vehicle].mode === 'road' ? backup : null;
   const impactSpeed = Math.abs(speed);
-  const canKnockBack = impactSpeed >= 5;
-  if (carFits(nextX, nextZ, yaw, traffic, parked, world.roadLength, people, canKnockBack)) {
+  const onRoof = oldGround > groundHeight(world.carX, world.carZ) + 1.4;
+  const canKnockBack = impactSpeed >= 5 && !onRoof;
+  const canMove = onRoof
+    ? cameraClearance(nextX, oldGround + 0.8, nextZ) && nextX > expansion.westLimit + 2 &&
+      nextX < expansion.eastLimit - 2 && nextZ > city.bounds.north + 2 && nextZ < city.bounds.south - 2
+    : carFits(nextX, nextZ, yaw, traffic, parked, world.roadLength, people, canKnockBack);
+  if (canMove) {
     if (canKnockBack) {
       const sin = Math.sin(yaw);
       const cos = Math.cos(yaw);
@@ -799,7 +909,23 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
     }
   }
   world.speed = speed;
-  if (world.exitRequested && Math.abs(speed) < 0.2) {
+  const floor = roadSupport(world.carX, world.carZ, world.carYaw, world.roadLength, oldGround + 0.2);
+  const ballisticY = oldGround + world.roadVelocityY * dt - 0.5 * ROAD_GRAVITY * dt * dt;
+  const moving = Math.abs(speed) > 7;
+  if (moving && ballisticY > floor + 0.025 && (world.roadVelocityY > 1.2 || oldGround - floor > 0.2)) {
+    world.roadAirborne = true;
+    world.roadY = ballisticY;
+    world.roadVelocityY -= ROAD_GRAVITY * dt;
+    world.roadFlightYaw = world.carYaw;
+  } else {
+    world.roadY = floor;
+    world.roadVelocityY = speed === 0 ? 0 : (floor - oldGround) / dt;
+  }
+  const front = groundHeight(world.carX + Math.sin(world.carYaw) * 1.2, world.carZ + Math.cos(world.carYaw) * 1.2);
+  const rear = groundHeight(world.carX - Math.sin(world.carYaw) * 1.2, world.carZ - Math.cos(world.carYaw) * 1.2);
+  world.roadPitch += (Math.atan2(rear - front, 2.4) - world.roadPitch) * (1 - Math.exp(-14 * dt));
+  settleSuspension(world, dt);
+  if (world.exitRequested && !world.roadAirborne && Math.abs(speed) < 0.2) {
     exitVehicle(world);
   }
 }

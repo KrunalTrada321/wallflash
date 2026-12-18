@@ -1,0 +1,44 @@
+{
+  "touring": {
+    "name": "Audi Touring",
+    "source": "audi.001",
+    "length": 4.65,
+    "speed": 36,
+    "width": 1.7858,
+    "roof": 1.3461,
+    "wheelRadius": 0.3175,
+    "exhausts": [
+      -0.537,
+      0.5217
+    ],
+    "exhaustY": 0.3351
+  },
+  "apex": {
+    "name": "Lambo Sport",
+    "source": "lambo_3",
+    "length": 4.65,
+    "speed": 48,
+    "width": 2.1748,
+    "roof": 1.249,
+    "wheelRadius": 0.3404,
+    "exhausts": [
+      -0.6032,
+      0.6032
+    ],
+    "exhaustY": 0.4175
+  },
+  "pickup": {
+    "name": "Mazda Service Sedan",
+    "source": "Mazda.001",
+    "length": 4.75,
+    "speed": 29,
+    "width": 1.9149,
+    "roof": 1.4284,
+    "wheelRadius": 0.3388,
+    "exhausts": [
+      -0.5225,
+      0.5007
+    ],
+    "exhaustY": 0.3324
+  }
+}

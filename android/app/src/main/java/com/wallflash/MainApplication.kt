@@ -29,6 +29,7 @@ class MainApplication : Application(), ReactApplication {
                  add(SplashScreenReactPackage())  
                  add(SoundPackage())  
                  add(WallpaperPackage())
+                 add(OpenCityPerformancePackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

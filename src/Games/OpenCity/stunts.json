@@ -1,0 +1,7 @@
+[
+  {"id":"marina-jump","name":"Marina Jump","kind":"ramp","x":-24,"z":55,"yaw":1.5707963267948966,"length":9,"width":5.4,"height":1.8},
+  {"id":"west-stunt","name":"West Boulevard Jump","kind":"ramp","x":-320,"z":-148,"yaw":0,"length":11,"width":5.4,"height":2.6},
+  {"id":"island-jump","name":"Island Stunt Ramp","kind":"ramp","x":245,"z":64,"yaw":1.5707963267948966,"length":10,"width":5.2,"height":2.8},
+  {"id":"marina-bump","name":"Marina Speed Bump","kind":"bump","x":-64,"z":-87,"yaw":0,"length":3.2,"width":8,"height":0.26},
+  {"id":"west-bump","name":"West Speed Bump","kind":"bump","x":-276,"z":110,"yaw":1.5707963267948966,"length":3.2,"width":8,"height":0.3}
+]

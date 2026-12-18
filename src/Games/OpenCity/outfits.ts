@@ -12,24 +12,24 @@ type Outfit = {
 
 export const OUTFITS = {
   original: {
-    name: 'Original', description: 'Black jacket, gray trousers, sunglasses and chain', price: 0, swatch: '#26394a',
+    name: 'Marina Signature', description: 'Navy jacket, charcoal trousers, white trainers and framed sunglasses', price: 0, swatch: '#26394a',
     shirt: [1, 1, 1, 1], pants: [1, 1, 1, 1], accessories: true,
   },
   track: {
     name: 'Trackwear', description: 'Scarlet track top and charcoal joggers', price: 100, swatch: '#d74339',
-    shirt: [12, 0.65, 0.45, 1], pants: [0.27, 0.28, 0.36, 1], accessories: false,
+    shirt: [5.4, 0.34, 0.22, 1], pants: [0.27, 0.28, 0.36, 1], accessories: false,
   },
   workwear: {
     name: 'Dock Workwear', description: 'Amber work jacket and navy trousers', price: 150, swatch: '#e0a538',
-    shirt: [14, 4.3, 0.65, 1], pants: [0.23, 0.54, 1.14, 1], accessories: false,
+    shirt: [7.2, 2.3, 0.35, 1], pants: [0.23, 0.54, 1.14, 1], accessories: false,
   },
   street: {
     name: 'Coastal Streetwear', description: 'Teal jacket, light trousers and gold accessories', price: 225, swatch: '#2cb9a2',
-    shirt: [0.55, 6.6, 3.8, 1], pants: [4.6, 4.3, 3.7, 1], accessories: true,
+    shirt: [0.55, 3.1, 1.7, 1], pants: [4.6, 4.3, 3.7, 1], accessories: true,
   },
   racing: {
     name: 'Night Racer', description: 'Violet racing top and silver-gray trousers', price: 300, swatch: '#9254de',
-    shirt: [6.8, 1.5, 8.8, 1], pants: [2.8, 3.1, 4.15, 1], accessories: false,
+    shirt: [4.4, 0.9, 4.2, 1], pants: [2.8, 3.1, 4.15, 1], accessories: false,
   },
 } satisfies Record<string, Outfit>;
 

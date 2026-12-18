@@ -2,6 +2,7 @@ import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 're
 import {
   AppState,
   BackHandler,
+  Image,
   Pressable,
   ScrollView,
   StatusBar,
@@ -53,6 +54,9 @@ import {
 import {WEAPONS, weaponInfo, type StreetAction, type Weapon} from '../../Games/OpenCity/streetLife';
 import {defaultGraphics} from '../../Games/OpenCity/runtime';
 import {MAX_ENGINE_LEVEL} from '../../Games/OpenCity/simulation';
+import {HUD_WHITE, hudControls} from '../../Games/OpenCity/hudControls';
+import {OUTFIT_PREVIEWS, VEHICLE_PREVIEWS} from '../../Games/OpenCity/shopPreviews';
+import {isPlane} from '../../Games/OpenCity/airportDistrict';
 
 const GameScene = memo(CityScene);
 const MINT = '#8ce9e3';
@@ -61,6 +65,14 @@ const WHITE = '#fff5fb';
 const PINK = '#ff9ecb';
 const GOLD = '#ffd58b';
 const WEAPON_ICON = {fists: 'hand-left', gun: 'locate'};
+const SHOP_TABS = ['Earn coins', 'Cars', 'Bikes', 'Boats & aircraft', 'Outfits'] as const;
+const MALL_FLOORS = ['Shops', 'Food hall', 'Arcade', 'Sky lounge'];
+type ShopTab = typeof SHOP_TABS[number];
+const SHOP_VEHICLES = {
+  Cars: VEHICLE_IDS.filter(id => VEHICLES[id].mode === 'road' && !isBike(id)),
+  Bikes: VEHICLE_IDS.filter(isBike),
+  'Boats & aircraft': VEHICLE_IDS.filter(id => VEHICLES[id].mode !== 'road'),
+};
 type Overlay = 'pause' | 'result' | 'map' | 'briefing' | 'wallet' | 'arcade' | null;
 type Result = {id: MissionId; attempt: number; checkpoint: number; completed: boolean; time: number; paid: boolean; coins: number};
 
@@ -100,11 +112,11 @@ function HudButton({icon, label, onPress, marked = false, caption, primary = fal
 }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-      style={({pressed}) => [styles.iconButton, caption && styles.captionButton, marked && styles.selectedControl,
+      style={({pressed}) => [hudControls.button, styles.iconButton, caption && styles.captionButton, marked && hudControls.selected,
         primary && styles.primaryControl,
         pressed && styles.dimmed]}>
-      <Ionicons name={icon} size={22} color={marked ? INK : WHITE} />
-      {caption && <Text style={[styles.buttonCaption, marked && styles.darkCaption]}>{caption}</Text>}
+      <Ionicons name={icon} size={22} color={HUD_WHITE} />
+      {caption && <Text style={styles.buttonCaption}>{caption}</Text>}
     </Pressable>
   );
 }
@@ -123,9 +135,9 @@ function RifleTrigger({trigger, orbit, pitch, tap}: {trigger: SharedValue<{held:
     <GestureDetector gesture={gesture}>
       <Animated.View accessible accessibilityRole="button" accessibilityLabel="Fire AK rifle. Hold for automatic fire."
         accessibilityActions={[{name: 'activate'}]} onAccessibilityAction={tap}
-        style={[styles.iconButton, styles.captionButton, styles.selectedControl, styles.primaryControl, pressed]}>
-        <Ionicons name="locate" size={28} color={INK} />
-        <Text style={[styles.buttonCaption, styles.darkCaption]}>Fire</Text>
+        style={[hudControls.button, styles.captionButton, styles.primaryControl, hudControls.selected, pressed]}>
+        <Ionicons name="locate" size={28} color={HUD_WHITE} />
+        <Text style={styles.buttonCaption}>Fire</Text>
       </Animated.View>
     </GestureDetector>
   );
@@ -167,6 +179,7 @@ export default function OpenCityGame() {
   const [sceneKey, setSceneKey] = useState(0);
   const [cue, setCue] = useState<CueEvent | null>(null);
   const [waypoint, setWaypoint] = useState<Waypoint | null>(null);
+  const [shopTab, setShopTab] = useState<ShopTab>('Earn coins');
   const [briefing, setBriefing] = useState<MissionId | null>(null);
   const [notice, setNotice] = useState('');
   const [pendingAd, setPendingAd] = useState<{day: string; id: string} | null>(null);
@@ -252,13 +265,15 @@ export default function OpenCityGame() {
 
   const persistLocation = useCallback((snapshot: GameHud | null) => {
     if (!loaded.readable || !snapshot) return;
+    if (isPlane(snapshot.vehicle) && !snapshot.walking) return;
     const drivingOwned = !snapshot.walking && snapshot.personalVehicle && progressRef.current.owned.includes(snapshot.vehicle);
     // Mission loaners can be restored while their mission is active.
     const drivingLoaner = !snapshot.walking && snapshot.mission === 'running' &&
       snapshot.missionId !== null && CAMPAIGN[snapshot.missionId].loaner === snapshot.vehicle;
     try {
       saveLocation({x: snapshot.x, z: snapshot.z, yaw: snapshot.yaw, walking: !drivingOwned && !drivingLoaner,
-        vehicle: snapshot.vehicle, altitude: snapshot.walking || drivingOwned || drivingLoaner ? snapshot.altitude : 0});
+        vehicle: isPlane(snapshot.vehicle) ? 'ferrari' : snapshot.vehicle,
+        altitude: snapshot.walking || drivingOwned || drivingLoaner ? snapshot.altitude : 0});
       lastLocationSave.current = Date.now();
     } catch { setSaveError(true); }
   }, [loaded.readable]);
@@ -387,7 +402,7 @@ export default function OpenCityGame() {
     const previous = lastHud.current;
     lastHud.current = next;
     if (introDone && Date.now() - lastLocationSave.current >= 2000) persistLocation(next);
-    if (!previous || previous.walking !== next.walking || previous.canInteract !== next.canInteract
+    if (!previous || previous.walking !== next.walking || previous.canInteract !== next.canInteract || previous.bikePickup !== next.bikePickup
       || previous.exitRequested !== next.exitRequested || previous.exitBlocked !== next.exitBlocked
       || previous.attempt !== next.attempt || previous.mission !== next.mission
       || previous.checkpoint !== next.checkpoint || Math.ceil(previous.remaining) !== Math.ceil(next.remaining)
@@ -397,7 +412,8 @@ export default function OpenCityGame() {
       || previous.nitroSeconds !== next.nitroSeconds
       || previous.swimming !== next.swimming || previous.hit !== next.hit || previous.knockdown !== next.knockdown
       || previous.streetSoundId !== next.streetSoundId || previous.harborStage !== next.harborStage
-      || previous.harborAction !== next.harborAction || previous.insideMall !== next.insideMall || previous.upperFloor !== next.upperFloor
+      || previous.harborAction !== next.harborAction || previous.insideMall !== next.insideMall || previous.upperFloor !== next.upperFloor ||
+      previous.districtMallLevel !== next.districtMallLevel
       || previous.nearbyMission !== next.nearbyMission || previous.objectiveAction !== next.objectiveAction
       || previous.missionId !== next.missionId || previous.vehicle !== next.vehicle || previous.vehicleLabel !== next.vehicleLabel
       || previous.personalParking?.x !== next.personalParking?.x || previous.personalParking?.z !== next.personalParking?.z
@@ -409,11 +425,16 @@ export default function OpenCityGame() {
     if (previous && previous.walking !== next.walking && previous.attempt === next.attempt) {
       emitCue('door');
       if (!next.walking && next.vehicleLabel === 'Flight Trainer') setNotice('Hold Rise to lift off. Use Go to fly forward.');
+      if (!next.walking && isPlane(next.vehicle)) setNotice('Hold Go on the runway, then hold Rise to take off.');
     }
     if (previous && next.streetSoundId !== previous.streetSoundId) emitCue(next.streetSound);
     if (previous && next.recovered !== previous.recovered) {
       clearControls();
       setNotice('Recovered at Marina Dispatch');
+    }
+    if (previous && next.roadRecoveries !== previous.roadRecoveries) {
+      clearControls();
+      setNotice('Vehicle moved to a clear spot');
     }
     if (next.insideMall && !previous?.insideMall) {
       setWaypoint(current => current?.id === 'galleria' || current?.id === 'parking' ? null : current);
@@ -566,6 +587,7 @@ export default function OpenCityGame() {
   useGameAudio({
     driving: hud?.walking === false,
     vehicleMode: VEHICLES[hud?.vehicle ?? 'ferrari'].mode,
+    bike: hud && isBike(hud.vehicle) ? hud.vehicle : null,
     boosting: hud?.boosting === true,
     speed: Math.round((hud?.speed ?? 0) * 2) / 2,
     pace: hud?.swimming ? 0 : Math.round((hud?.pace ?? 0) * 8) / 8,
@@ -590,7 +612,8 @@ export default function OpenCityGame() {
   const kmh = Math.round(Math.abs(hud?.speed ?? 0) * 3.6);
   const harborStage = hud?.harborStage ?? loaded.progress.harborStage;
   const walking = hud?.walking !== false;
-  const inside = hud?.insideMall === true;
+  const inside = hud?.insideMall === true || hud?.districtMallLevel != null;
+  const planePickup = hud?.vehicleLabel === VEHICLES.passengerJet.name || hud?.vehicleLabel === VEHICLES.taildragger.name;
   const objective = currentMission?.objectives[hud?.checkpoint ?? 0];
   const missionPins = useMemo(() => MISSION_IDS.map(id => {
     const job = CAMPAIGN[id];
@@ -663,7 +686,7 @@ export default function OpenCityGame() {
           <GameControls joystick={joystick} autoRun={autoRun} stopAutoRun={stopAutoRun} orbit={orbit} pitch={pitch} throttle={gas}
             brake={brake} steerLeft={steerLeft} steerRight={steerRight} climb={climb} activateNitro={activateNitro}
             nitroSeconds={hud.nitroSeconds} nitro={hud.nitro} nitroReady={hud.nitro === 1 && hud.nitroSeconds === 0 && !hud.exitRequested}
-            descend={descend} vehicleMode={currentVehicle.mode} walking={hud.walking} />
+            descend={descend} vehicleMode={currentVehicle.mode} ridingBike={!hud.walking && isBike(hud.vehicle)} walking={hud.walking} />
           <View style={styles.hud} pointerEvents="box-none">
             <View style={styles.instrumentColumn} pointerEvents="box-none">
               <View style={styles.statusRow} pointerEvents="box-none">
@@ -675,10 +698,9 @@ export default function OpenCityGame() {
                   <Text style={styles.healthNumber}>{hud.health}</Text>
                 </View>}
                 <Pressable accessibilityRole="button" accessibilityLabel={`${coinBalance} coins. Open coin wallet`} hitSlop={5}
-                  onPress={() => openWallet(null)} style={({pressed}) => [styles.coinButton, pressed && styles.dimmed]}>
-                  <Ionicons name="cash-outline" size={16} color={GOLD} />
-                  <Text style={styles.coinText}>{coinBalance} coins</Text>
-                  <Ionicons name="add" size={14} color={GOLD} />
+                  onPress={() => openWallet(null)} style={({pressed}) => [hudControls.button, styles.coinButton, pressed && styles.dimmed]}>
+                  <Ionicons name="cash-outline" size={16} color={HUD_WHITE} />
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={styles.coinText}>{coinBalance}</Text>
                 </Pressable>
               </View>
               {activeObjective !== '' && (
@@ -690,14 +712,17 @@ export default function OpenCityGame() {
               )}
               {isDelivering && <HudButton icon="close-circle-outline" label="Cancel mission" caption="Cancel" onPress={() => leaveJob()} />}
               {!!notice && <Text style={styles.instrumentText}>{notice}</Text>}
-              {steering && hud && isBike(hud.vehicle) && <BikeHud id={hud.vehicle} speed={hud.speed}
-                steering={hud.bikeSteering} charge={hud.bikeCharge} />}
+              {hud.districtMallLevel !== null && (
+                <Text style={styles.instrumentText}>Skyline Mall · {hud.districtMallLevel + 1} · {MALL_FLOORS[hud.districtMallLevel]}</Text>
+              )}
+              {steering && isBike(hud.vehicle) && <BikeHud speed={hud.speed} />}
               {steering && !isBike(hud.vehicle) && (
-                <Pressable style={styles.speedometer} accessibilityRole={currentVehicle.mode === 'road' ? 'button' : undefined}
+                <Pressable style={[hudControls.button, styles.speedometer]} accessibilityRole={currentVehicle.mode === 'road' ? 'button' : undefined}
                   accessibilityLabel={currentVehicle.mode === 'road' ? `${kmh} kilometers per hour. Sound horn` : `${kmh} kilometers per hour`}
                   onPress={currentVehicle.mode === 'road' ? () => emitCue('horn') : undefined}>
-                  <Text style={styles.speed}>{kmh}<Text style={styles.speedUnits}> km/h</Text></Text>
-                  {currentVehicle.mode === 'air' && <Text style={styles.instrumentText}>{Math.round(hud.altitude)} m altitude</Text>}
+                  <Text style={styles.speed}>{kmh}</Text>
+                  <Text style={styles.speedUnits}>km/h</Text>
+                  {currentVehicle.mode === 'air' && <Text style={styles.speedUnits}>{Math.round(hud.altitude)} m</Text>}
                 </Pressable>
               )}
               {steering && hud.canInteract && <HudButton icon={hud.exitRequested ? 'close' : 'exit-outline'}
@@ -705,20 +730,19 @@ export default function OpenCityGame() {
                 caption={hud.exitRequested ? 'Cancel' : 'Exit'} onPress={enterOrExit} />}
               {(hud.exitRequested || hud.exitBlocked) && (
                 <Text style={styles.instrumentText}>{hud.exitRequested ? 'Stopping…' :
-                  'Move to a clear spot to exit'}</Text>
+                  isPlane(hud.vehicle) ? 'Land on a runway and brake to exit' : 'Move to a clear spot to exit'}</Text>
               )}
             </View>
             <View style={styles.mapControls} pointerEvents="box-none">
               <HudButton icon="pause" label="Pause Open City" onPress={() => showOverlay('pause')} />
               <View style={styles.mapColumn} pointerEvents="box-none">
                 <Minimap hud={hud} destination={destination} path={route} missions={missionPins} open={() => showOverlay('map')} />
-                {hud.walking && !hud.swimming && !inside && <View style={styles.loadout}>
+                {hud.walking && !hud.swimming && !inside && <View style={styles.loadout} pointerEvents="box-none">
                   {WEAPONS.map(slot => (
                     <Pressable key={slot} accessibilityRole="button" accessibilityState={{selected: slot === weapon}}
                       accessibilityLabel={`Equip ${weaponInfo[slot].label}`} onPress={() => equipWeapon(slot)}
-                      style={({pressed}) => [styles.slot, slot === weapon && styles.slotSelected, pressed && styles.dimmed]}>
-                      <Ionicons name={WEAPON_ICON[slot]} size={14} color={slot === weapon ? MINT : WHITE} />
-                      <Text style={[styles.slotText, slot === weapon && styles.slotTextSelected]}>{weaponInfo[slot].label}</Text>
+                      style={({pressed}) => [hudControls.button, styles.slot, slot === weapon && hudControls.selected, pressed && styles.dimmed]}>
+                      <Ionicons name={WEAPON_ICON[slot]} size={17} color={HUD_WHITE} />
                     </Pressable>
                   ))}
                 </View>}
@@ -731,18 +755,19 @@ export default function OpenCityGame() {
             </View>
           )}
           {hud.canInteract && !steering && (
-            <View style={styles.vehicleAction} pointerEvents="box-none">
-              <HudButton icon={steering ? hud.exitRequested ? 'close' : 'exit-outline' : 'enter-outline'}
-                label={steering ? hud.exitRequested ? 'Cancel exit' : 'Exit ' + hud.vehicleLabel : 'Enter ' + hud.vehicleLabel}
-                onPress={enterOrExit} marked={!steering}
-                caption={!steering && hud.vehicleLabel === 'Flight Trainer' ? 'Board' : undefined} />
+            <View style={[styles.vehicleAction, planePickup && styles.planeAction]} pointerEvents="box-none">
+              <HudButton icon={planePickup ? 'airplane-outline' : hud.bikePickup ? 'bicycle-outline' : 'enter-outline'}
+                label={(planePickup ? 'Board ' : hud.bikePickup === 'take' ? 'Take ' : hud.bikePickup ? 'Ride ' : 'Enter ') + hud.vehicleLabel}
+                onPress={enterOrExit} marked
+                caption={hud.bikePickup === 'take' ? 'Take' : hud.bikePickup ? 'Ride' :
+                  hud.vehicleLabel === 'Flight Trainer' || planePickup ? 'Board' : undefined} />
             </View>
           )}
           {(hud.harborAction !== 'none' || hud.objectiveAction) && (
             <View style={styles.harborAction} pointerEvents="box-none">
               <HudButton icon={hud.harborAction === 'pickup' ? 'cube-outline' : 'checkmark-circle-outline'}
                 label={objective?.label ?? (hud.harborAction === 'pickup' ? 'Collect harbor parcel' : 'Complete harbor handoff')}
-                caption={hud.objectiveAction ? 'Interact' : hud.harborAction === 'pickup' ? 'Collect parcel' : 'Hand over parcel'}
+                caption={hud.objectiveAction ? 'Interact' : hud.harborAction === 'pickup' ? 'Collect' : 'Deliver'}
                 onPress={() => {
                   setWaypoint(null);
                   harborInteraction.value += 1;
@@ -758,10 +783,13 @@ export default function OpenCityGame() {
           {!!hud.activity && hud.harborAction === 'none' && !hud.objectiveAction && (
             <View style={styles.harborAction} pointerEvents="box-none">
               {hud.activity === 'arcade'
-                ? <HudButton icon="game-controller-outline" label="Play Wave Arcade" caption="Play arcade"
+                ? <HudButton icon="game-controller-outline" label="Play Wave Arcade" caption="Arcade"
                   onPress={() => showOverlay('arcade')} marked />
-                : <HudButton icon="cafe-outline" label="Rest at Galleria Cafe" caption="Rest"
-                  onPress={() => {sendStreetAction('rest'); setNotice('Rested at Galleria Cafe');}} marked />}
+                : hud.activity === 'boutique'
+                ? <HudButton icon="shirt-outline" label="Browse outfits" caption="Browse"
+                  onPress={() => {setShopTab('Outfits'); openWallet(null);}} marked />
+                : <HudButton icon="cafe-outline" label="Rest at the cafe" caption="Rest"
+                  onPress={() => {sendStreetAction('rest'); setNotice('Rested at the cafe');}} marked />}
             </View>
           )}
           {hud.walking && !hud.swimming && (
@@ -808,8 +836,17 @@ export default function OpenCityGame() {
                 <Text style={styles.walletBalanceText}>{coinBalance} coins</Text>
               </View>
             </View>
-            <ScrollView contentContainerStyle={styles.walletScroll}>
-              <View style={styles.walletCard}>
+            <View style={styles.walletTabs} accessibilityRole="tablist">
+              {SHOP_TABS.map(tab => (
+                <Pressable key={tab} accessibilityRole="tab" accessibilityState={{selected: shopTab === tab}}
+                  onPress={() => setShopTab(tab)}
+                  style={[styles.walletTab, shopTab === tab && styles.walletTabSelected]}>
+                  <Text style={styles.walletTabLabel}>{tab}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <ScrollView key={shopTab} contentContainerStyle={styles.walletScroll}>
+              {shopTab === 'Earn coins' && <View style={styles.walletCard}>
                 <Text accessibilityRole="header" style={styles.shopTitle}>Earn coins</Text>
                 <Text style={styles.panelDetail}>{AD_COINS} coins per completed video · {adsUsed}/{AD_DAILY_LIMIT} today</Text>
                 {pendingAd ? (
@@ -823,25 +860,25 @@ export default function OpenCityGame() {
                     ad.status === 'playing' ? 'Video playing' : 'Loading video…'}
                     disabled={ad.status === 'loading' || ad.status === 'playing'} onPress={ad.watch} />
                 )}
-              </View>
+              </View>}
               {!!notice && <Text accessibilityLiveRegion="polite" style={styles.panelDetail}>{notice}</Text>}
               {saveError && <Text style={styles.error}>Local progress could not be saved.</Text>}
-              <View style={styles.walletCatalog}>
-                <View style={styles.walletGroup}>
-                  <Text accessibilityRole="header" style={styles.shopTitle}>Vehicles</Text>
+              {shopTab !== 'Earn coins' && <View style={styles.walletCatalog}>
+                {shopTab !== 'Outfits' ? <>
                   {!canCall && <Text style={styles.panelDetail}>Call an owned vehicle while on foot in free roam.</Text>}
-                  {VEHICLE_IDS.map(id => {
+                  {shopTab === 'Bikes' && <Text style={styles.panelDetail}>Find bike parking at the Marina, South Wharf, and West Market on the city map.</Text>}
+                  {SHOP_VEHICLES[shopTab].map(id => {
                     const vehicle = VEHICLES[id];
                     const owned = progress.owned.includes(id);
                     const locked = vehicle.unlock && !progress.completed.includes(vehicle.unlock);
-                    const icon = vehicle.mode === 'air' ? 'airplane-outline' : vehicle.mode === 'boat' ? 'boat-outline'
-                      : isBike(id) ? 'bicycle-outline' : 'car-sport-outline';
+                    const pickup = vehicle.mode === 'boat' ? 'Nearest dock' : vehicle.mode === 'air' ? 'Nearest clear helipad' : 'Nearby street pickup';
                     return (
-                      <View key={id} style={styles.shopRow}>
-                        <Ionicons name={icon} size={22} color={MINT} />
+                      <View key={id} style={[styles.shopRow, styles.catalogRow]}>
+                        <Image source={VEHICLE_PREVIEWS[id]} resizeMode="contain" style={styles.catalogImage} />
                         <View style={styles.shopItemText}>
                           <Text style={styles.shopTitle}>{vehicle.name}</Text>
-                          <Text style={styles.panelDetail}>{owned ? 'Owned' : locked ? 'Complete ' + CAMPAIGN[vehicle.unlock!].name : vehicle.price + ' coins'}</Text>
+                          <Text style={styles.panelDetail}>{owned ? `Owned · ${pickup}` : vehicle.price + ' coins'}</Text>
+                          {locked && vehicle.unlock && <Text style={styles.panelDetail}>Complete {CAMPAIGN[vehicle.unlock].name}</Text>}
                         </View>
                         {owned ? <Action icon="navigate-outline" title="Call" label={'Call ' + vehicle.name}
                           disabled={!canCall} onPress={() => callVehicle(id)} secondary />
@@ -851,16 +888,13 @@ export default function OpenCityGame() {
                       </View>
                     );
                   })}
-                </View>
-                <View style={styles.walletGroup}>
-                  <Text accessibilityRole="header" style={styles.shopTitle}>Outfits</Text>
-                  {OUTFIT_IDS.map(id => {
+                </> : OUTFIT_IDS.map(id => {
                     const outfit = OUTFITS[id];
                     const owned = progress.ownedOutfits.includes(id);
                     const equipped = progress.equippedOutfit === id;
                     return (
-                      <View key={id} style={styles.shopRow}>
-                        <View style={[styles.outfitSwatch, {backgroundColor: outfit.swatch}]} />
+                      <View key={id} style={[styles.shopRow, styles.catalogRow]}>
+                        <Image source={OUTFIT_PREVIEWS[id]} resizeMode="contain" style={styles.catalogImage} />
                         <View style={styles.shopItemText}>
                           <Text style={styles.shopTitle}>{outfit.name}</Text>
                           <Text style={styles.panelDetail}>{outfit.description}{owned ? '' : ' · ' + outfit.price + ' coins'}</Text>
@@ -871,6 +905,7 @@ export default function OpenCityGame() {
                       </View>
                     );
                   })}
+                {shopTab === 'Cars' && <>
                   <Text accessibilityRole="header" style={[styles.shopTitle, styles.upgradeTitle]}>Upgrades</Text>
                   <View style={styles.shopRow}>
                     <View style={styles.shopItemText}>
@@ -880,9 +915,9 @@ export default function OpenCityGame() {
                     <Action icon="speedometer-outline" title={engineMaxed ? 'Max level' : `Upgrade · ${upgradeCost} coins`}
                       disabled={engineMaxed || progress.cash < upgradeCost} onPress={upgradeEngine} />
                   </View>
-                </View>
-              </View>
-              {progress.history.length > 0 && <View>
+                </>}
+              </View>}
+              {shopTab === 'Earn coins' && progress.history.length > 0 && <View>
                 <Text accessibilityRole="header" style={styles.shopTitle}>Recent activity</Text>
                 {progress.history.map(item => <View key={item.id} style={styles.shopRow}>
                   <Text style={styles.panelDetail}>{item.description}</Text>
@@ -978,9 +1013,8 @@ const styles = StyleSheet.create({
   statusRow: {minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6},
   vitals: {flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingHorizontal: 8,
     borderRadius: 8, backgroundColor: '#10272bde', borderWidth: 1, borderColor: '#79c6b864'},
-  coinButton: {flexDirection: 'row', alignItems: 'center', gap: 5, height: 34, paddingHorizontal: 9,
-    borderRadius: 8, backgroundColor: '#2d2334ed', borderWidth: 1, borderColor: '#d9a6619e'},
-  coinText: {color: GOLD, fontSize: 13, fontWeight: '900', fontVariant: ['tabular-nums']},
+  coinButton: {width: 46, height: 46, borderRadius: 23, paddingHorizontal: 5},
+  coinText: {color: HUD_WHITE, fontSize: 12, fontWeight: '900', fontVariant: ['tabular-nums']},
   healthTrack: {width: 78, height: 5, borderRadius: 3, overflow: 'hidden', backgroundColor: '#eafff62c'},
   healthFill: {height: '100%', backgroundColor: '#8ce9c6'},
   healthLow: {backgroundColor: '#ff876d'},
@@ -989,31 +1023,24 @@ const styles = StyleSheet.create({
   instrument: {flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5, paddingHorizontal: 8,
     backgroundColor: '#21172cbb', borderLeftWidth: 2, borderLeftColor: MINT},
   instrumentText: {color: WHITE, fontSize: 12, fontWeight: '700'},
-  speedometer: {paddingHorizontal: 8, paddingBottom: 7, backgroundColor: '#21172cbb'},
-  speed: {color: WHITE, fontSize: 26, fontWeight: '900', fontVariant: ['tabular-nums'], letterSpacing: -0.8},
-  speedUnits: {fontSize: 10, fontWeight: '700', letterSpacing: 0},
+  speedometer: {width: 66, height: 66, borderRadius: 33},
+  speed: {color: HUD_WHITE, fontSize: 22, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: false},
+  speedUnits: {color: HUD_WHITE, fontSize: 10, fontWeight: '700', includeFontPadding: false},
   mapControls: {flexDirection: 'row', alignItems: 'flex-start', gap: 6},
   mapColumn: {gap: 6, alignItems: 'stretch'},
-  iconButton: {minWidth: 46, minHeight: 46, borderRadius: 23, backgroundColor: '#112a32cc', borderColor: '#8cbdc47d',
-    borderWidth: 1, alignItems: 'center', justifyContent: 'center'},
-  captionButton: {minWidth: 58, minHeight: 51, gap: 2, paddingHorizontal: 9},
-  primaryControl: {minWidth: 70, minHeight: 70, borderRadius: 35, borderWidth: 2},
-  buttonCaption: {fontSize: 10, fontWeight: '800', color: WHITE, textTransform: 'uppercase'},
-  darkCaption: {color: INK},
-  selectedControl: {backgroundColor: '#99edcc', borderColor: '#d1fae4'},
+  iconButton: {width: 46, height: 46, borderRadius: 23},
+  captionButton: {width: 58, height: 58, borderRadius: 29, gap: 2},
+  primaryControl: {width: 70, height: 70, borderRadius: 35},
+  buttonCaption: {fontSize: 10, fontWeight: '800', color: HUD_WHITE, textTransform: 'uppercase'},
   reticle: {position: 'absolute', left: '50%', top: '50%', marginLeft: -10, marginTop: -10, opacity: 0.86},
-  vehicleAction: {position: 'absolute', bottom: 18, left: '50%', marginLeft: -23},
+  vehicleAction: {position: 'absolute', bottom: 18, alignSelf: 'center'},
+  planeAction: {bottom: 84},
   harborAction: {position: 'absolute', alignSelf: 'center', bottom: 76},
   runControl: {position: 'absolute', left: 100, bottom: 111},
   streetControls: {position: 'absolute', right: 22, bottom: 14, alignItems: 'flex-end', gap: 7},
   streetAction: {minHeight: 70},
-  loadout: {flexDirection: 'row', backgroundColor: '#102a33d9', borderRadius: 12, borderWidth: 1, borderColor: '#77a9b07c',
-    padding: 3, gap: 2},
-  slot: {flex: 1, minHeight: 44, paddingHorizontal: 4, borderRadius: 7, gap: 1,
-    justifyContent: 'center', alignItems: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent'},
-  slotSelected: {backgroundColor: '#375056', borderBottomColor: MINT},
-  slotText: {color: '#f3deee', fontSize: 9, fontWeight: '800', textTransform: 'uppercase'},
-  slotTextSelected: {color: MINT},
+  loadout: {flexDirection: 'row', alignSelf: 'flex-end', gap: 5},
+  slot: {width: 38, height: 38, borderRadius: 19},
   action: {minHeight: 48, paddingHorizontal: 17, borderRadius: 10, backgroundColor: PINK, borderBottomWidth: 3,
     borderColor: '#c365a1', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9},
   secondary: {backgroundColor: '#3b2a49', borderColor: '#695071', borderWidth: 1, borderBottomWidth: 2},
@@ -1027,8 +1054,11 @@ const styles = StyleSheet.create({
   walletBalance: {marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6},
   walletBalanceText: {color: GOLD, fontSize: 17, fontWeight: '900', fontVariant: ['tabular-nums']},
   walletScroll: {gap: 12, paddingBottom: 16},
-  walletCatalog: {flexDirection: 'row', flexWrap: 'wrap', gap: 20},
-  walletGroup: {flexGrow: 1, flexBasis: 250, minWidth: 0},
+  walletTabs: {flexDirection: 'row', flexWrap: 'wrap', gap: 6},
+  walletTab: {paddingHorizontal: 12, minHeight: 38, justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#695071'},
+  walletTabSelected: {borderColor: PINK, backgroundColor: '#522f50'},
+  walletTabLabel: {color: WHITE, fontSize: 12, fontWeight: '800'},
+  walletCatalog: {gap: 6},
   upgradeTitle: {marginTop: 16},
   walletCard: {padding: 12, gap: 8, alignItems: 'flex-start', borderRadius: 12,
     borderWidth: 1, borderColor: '#695071', backgroundColor: '#251b32'},
@@ -1043,7 +1073,8 @@ const styles = StyleSheet.create({
     paddingVertical: 8, borderBottomColor: '#ffffff23', borderBottomWidth: 1},
   shopItemText: {flex: 1, gap: 3},
   shopTitle: {color: WHITE, fontSize: 14, fontWeight: '800'},
-  outfitSwatch: {width: 22, height: 22, borderRadius: 6, borderWidth: 1, borderColor: '#ffffff66'},
+  catalogRow: {backgroundColor: '#251b32', borderRadius: 9, paddingHorizontal: 8, borderWidth: 1, borderColor: '#493752'},
+  catalogImage: {width: 124, height: 82, borderRadius: 7, backgroundColor: '#1a1424'},
   balance: {color: MINT, marginLeft: 'auto', fontSize: 14, fontWeight: '900'},
   error: {color: '#ffc6ae', fontSize: 12},
 });

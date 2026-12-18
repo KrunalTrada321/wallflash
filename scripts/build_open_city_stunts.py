@@ -31,10 +31,16 @@ def build_stunts():
             norm = math.sqrt(1 + slope * slope)
             normal = (-sin * slope / norm, 1 / norm, -cos * slope / norm)
             # Alternate broad hazard stripes across the entire driving surface.
-            color = '#e0b747' if i % 4 < 2 else '#343e49'
+            color = '#ffd337' if i % 4 < 2 else '#202832'
             mesh.face([point(-half, a * length, ha), point(-half, b * length, hb),
-                       point(half, b * length, hb), point(half, a * length, ha)], normal, color, 'road')
+                       point(half, b * length, hb), point(half, a * length, ha)], normal, color, 'paint')
             for side in [-1, 1]:
+                edge = side * half
+                inner = edge - side * 0.22
+                left, right = sorted([edge, inner])
+                mesh.face([point(left, a * length, ha + 0.012), point(left, b * length, hb + 0.012),
+                           point(right, b * length, hb + 0.012), point(right, a * length, ha + 0.012)],
+                          normal, '#ffcf30', 'lamp')
                 points = [point(side * half, a * length, 0), point(side * half, b * length, 0),
                           point(side * half, b * length, hb), point(side * half, a * length, ha)]
                 if side > 0:
@@ -45,8 +51,10 @@ def build_stunts():
                        point(half, length, stunt['height']), point(-half, length, stunt['height'])],
                       (sin, 0, cos), '#526273', 'metal')
         for side in [-1, 1]:
-            x, _, z = point(side * (half + 0.55), 0, 0)
-            mesh.box(x, base, z, 0.18, 0.7, 0.18, '#e0b747', 'metal')
+            for along in [0, length]:
+                x, _, z = point(side * (half + 0.45), along, 0)
+                mesh.box(x, base, z, 0.24, 1.05, 0.24, '#202832', 'metal')
+                mesh.box(x, base + 0.75, z, 0.3, 0.28, 0.3, '#ffbc29', 'lamp')
     return mesh
 
 

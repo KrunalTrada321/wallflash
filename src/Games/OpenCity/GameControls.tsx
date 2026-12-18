@@ -4,13 +4,14 @@ import {Gesture, GestureDetector} from 'react-native-gesture-handler';
 import Animated, {runOnJS, useAnimatedStyle, useSharedValue, type SharedValue} from 'react-native-reanimated';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import type {VehicleMode} from './campaign';
+import {HUD_WHITE, hudControls} from './hudControls';
+import {NITRO_DURATION} from './simulation';
 
 const STICK_SIZE = 106;
 const STICK_TRAVEL = 35;
 const STICK_LEFT = 14;
 const STICK_BOTTOM = 10;
-const JUMP_WIDTH = 76;
-const JUMP_HEIGHT = 51;
+const JUMP_SIZE = 58;
 const JUMP_RIGHT = 22;
 const JUMP_BOTTOM = 91;
 
@@ -31,6 +32,7 @@ type ControlsProps = {
   nitroReady: boolean;
   descend: SharedValue<number>;
   walking: boolean;
+  ridingBike: boolean;
   vehicleMode: VehicleMode;
 };
 
@@ -63,7 +65,6 @@ function DriveButton({control, value}: {control: DriveControl; value: SharedValu
     opacity: value.value ? 0.72 : 1,
     transform: [{scale: value.value ? 0.94 : 1}],
   }), [value]);
-  const darkText = control === 'gas' || control === 'climb';
   const label = captions[control];
 
   return (
@@ -72,15 +73,15 @@ function DriveButton({control, value}: {control: DriveControl; value: SharedValu
         accessible
         accessibilityRole="button"
         accessibilityLabel={controlLabels[control]}
-        style={[styles.pedal, control === 'gas' ? styles.gas : darkText ? styles.nitro : styles.brake, (control === 'left' || control === 'right') && styles.steering, pressed]}>
-        <Ionicons name={controlIcons[control]} size={24} color={darkText ? '#152622' : '#f8f6ed'} />
-        {label && <Text style={[styles.pedalLabel, !darkText && styles.brakeLabel]}>{label}</Text>}
+        style={[hudControls.button, styles.pedal, pressed]}>
+        <Ionicons name={controlIcons[control]} size={24} color={HUD_WHITE} />
+        {label && <Text style={styles.pedalLabel}>{label}</Text>}
       </Animated.View>
     </GestureDetector>
   );
 }
 
-function GameControls({joystick, autoRun, stopAutoRun, orbit, pitch, throttle, brake, steerLeft, steerRight, climb, descend, walking, vehicleMode,
+function GameControls({joystick, autoRun, stopAutoRun, orbit, pitch, throttle, brake, steerLeft, steerRight, climb, descend, walking, ridingBike, vehicleMode,
   activateNitro, nitroSeconds, nitroReady, nitro}: ControlsProps) {
   const viewport = useSharedValue({width: 0, height: 0});
   const moveTouch = useSharedValue(-1);
@@ -110,8 +111,8 @@ function GameControls({joystick, autoRun, stopAutoRun, orbit, pitch, throttle, b
     .onTouchesDown(({changedTouches}, manager) => {
       const {width, height} = viewport.value;
       const stickTop = height - STICK_BOTTOM - STICK_SIZE;
-      const jumpLeft = width - JUMP_RIGHT - JUMP_WIDTH;
-      const jumpTop = height - JUMP_BOTTOM - JUMP_HEIGHT;
+      const jumpX = width - JUMP_RIGHT - JUMP_SIZE / 2;
+      const jumpY = height - JUMP_BOTTOM - JUMP_SIZE / 2;
       const wasActive = moveTouch.value !== -1 || jumpTouch.value !== -1;
       for (const touch of changedTouches) {
         if (moveTouch.value === -1 && touch.x >= STICK_LEFT && touch.x <= STICK_LEFT + STICK_SIZE &&
@@ -119,8 +120,7 @@ function GameControls({joystick, autoRun, stopAutoRun, orbit, pitch, throttle, b
           moveTouch.value = touch.id;
           joystick.value = stickPosition(touch.x - STICK_LEFT, touch.y - stickTop);
           if (autoRun.value) { autoRun.value = false; runOnJS(stopAutoRun)(); }
-        } else if (jumpTouch.value === -1 && touch.x >= jumpLeft && touch.x <= jumpLeft + JUMP_WIDTH &&
-          touch.y >= jumpTop && touch.y <= jumpTop + JUMP_HEIGHT) {
+        } else if (jumpTouch.value === -1 && Math.hypot(touch.x - jumpX, touch.y - jumpY) <= JUMP_SIZE / 2) {
           jumpTouch.value = touch.id;
           climb.value = 1;
         }
@@ -154,10 +154,11 @@ function GameControls({joystick, autoRun, stopAutoRun, orbit, pitch, throttle, b
   const knob = useAnimatedStyle(() => {
     const {x, y} = joystick.value;
     return {
-      borderColor: x * x + y * y > 0.88 ? '#a1f8da' : '#81b4bd',
+      borderColor: x * x + y * y > 0.88 ? HUD_WHITE : 'rgba(255, 255, 255, 0.45)',
       transform: [{translateX: x * STICK_TRAVEL}, {translateY: -y * STICK_TRAVEL}],
     };
   }, [joystick]);
+  const boostLabel = ridingBike ? 'Boost' : 'Nitro';
 
   if (walking) {
     return (
@@ -170,16 +171,16 @@ function GameControls({joystick, autoRun, stopAutoRun, orbit, pitch, throttle, b
             <View collapsable={false} style={StyleSheet.absoluteFill} />
           </GestureDetector>
           <View accessible accessibilityLabel="Movement joystick. Push fully to sprint or steer in flight."
-            style={[styles.stick, styles.stickPosition]} pointerEvents="none">
+            style={[hudControls.button, styles.stick, styles.stickPosition]} pointerEvents="none">
             <View style={styles.stickGuide} />
-            <Animated.View style={[styles.knob, knob]}>
-              <Ionicons name="walk" size={21} color="#d6ebe4" />
+            <Animated.View style={[hudControls.button, styles.knob, knob]}>
+              <Ionicons name="walk" size={21} color={HUD_WHITE} />
             </Animated.View>
           </View>
           <View accessible accessibilityRole="button" accessibilityLabel="Jump. Hold to fly and steer with the joystick"
-            style={styles.jump} pointerEvents="none">
-            <Ionicons name="arrow-up-outline" size={22} color="#fff5fb" />
-            <Text style={styles.jumpLabel}>Jump</Text>
+            style={[hudControls.button, styles.jump]} pointerEvents="none">
+            <Ionicons name="arrow-up-outline" size={22} color={HUD_WHITE} />
+            <Text style={styles.pedalLabel}>Jump</Text>
           </View>
         </View>
       </GestureDetector>
@@ -195,16 +196,14 @@ function GameControls({joystick, autoRun, stopAutoRun, orbit, pitch, throttle, b
         </View>
         <View style={styles.driveActions} pointerEvents="box-none">
           {vehicleMode === 'road' && (
-            <Pressable accessibilityRole="button" accessibilityLabel={nitroSeconds > 0 ? 'Nitro active' :
-              nitroReady ? 'Start eight-second nitro boost' : 'Nitro recharging'}
+            <Pressable accessibilityRole="button" accessibilityLabel={nitroSeconds > 0 ? boostLabel + ' active' :
+              nitroReady ? `Start ${NITRO_DURATION}-second ${boostLabel.toLowerCase()}` : boostLabel + ' recharging'}
               disabled={!nitroReady} onPress={activateNitro}
-              style={({pressed}) => [styles.boostButton, nitroSeconds > 0 && styles.nitroOn,
+              style={({pressed}) => [hudControls.button, styles.boostButton, nitroSeconds > 0 && hudControls.selected,
                 !nitroReady && nitroSeconds === 0 && styles.nitroCharging, pressed && styles.nitroPressed]}>
-              <Ionicons name="flash" size={21} color="#162725" />
-              <View style={styles.boostContent}>
-                <Text style={styles.pedalLabel}>{nitroSeconds > 0 ? `Nitro ${nitroSeconds}s` : nitroReady ? 'Nitro ready' : 'Recharging'}</Text>
-                <View style={styles.boostTrack}><View style={[styles.boostFill, {width: `${Math.max(0, Math.min(1, nitro)) * 100}%`}]} /></View>
-              </View>
+              <Ionicons name="flash" size={21} color={HUD_WHITE} />
+              <Text style={styles.pedalLabel}>{nitroSeconds > 0 ? `${boostLabel} ${nitroSeconds}s` : boostLabel}</Text>
+              <View style={styles.boostTrack}><View style={[styles.boostFill, {width: `${Math.max(0, Math.min(1, nitro)) * 100}%`}]} /></View>
             </Pressable>
           )}
           <View style={styles.pedals}>
@@ -235,59 +234,36 @@ const styles = StyleSheet.create({
     width: STICK_SIZE,
     height: STICK_SIZE,
     borderRadius: STICK_SIZE / 2,
-    backgroundColor: '#142c36aa',
-    borderColor: '#83c9d091',
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   stickPosition: {position: 'absolute', left: STICK_LEFT, bottom: STICK_BOTTOM},
-  jump: {position: 'absolute', right: JUMP_RIGHT, bottom: JUMP_BOTTOM, width: JUMP_WIDTH, height: JUMP_HEIGHT,
-    borderRadius: 23, borderWidth: 1, borderColor: '#8cbdc47d', backgroundColor: '#112a32cc',
-    alignItems: 'center', justifyContent: 'center', gap: 2},
-  jumpLabel: {color: '#fff5fb', fontSize: 10, fontWeight: '800', textTransform: 'uppercase'},
+  jump: {position: 'absolute', right: JUMP_RIGHT, bottom: JUMP_BOTTOM, width: JUMP_SIZE, height: JUMP_SIZE,
+    borderRadius: JUMP_SIZE / 2, gap: 2},
   stickGuide: {
     position: 'absolute',
     width: 72,
     height: 72,
     borderRadius: 36,
-    borderColor: '#9de5eb40',
+    borderColor: 'rgba(255, 255, 255, 0.25)',
     borderWidth: 1,
   },
   knob: {
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: '#2b5661',
-    borderColor: '#a4dae1',
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   pedals: {flexDirection: 'row', gap: 9, alignItems: 'flex-end'},
   steeringRow: {marginBottom: 12},
   driveActions: {alignItems: 'flex-end', gap: 16},
-  boostButton: {width: 148, minHeight: 46, paddingHorizontal: 13, borderRadius: 24, backgroundColor: '#ffd48f',
-    flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderColor: '#ffedc2'},
-  boostContent: {flex: 1, gap: 4},
-  boostTrack: {height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: '#725b4c55'},
-  boostFill: {height: '100%', backgroundColor: '#315c51'},
-  steering: {width: 66},
+  boostButton: {width: 66, height: 66, borderRadius: 33, gap: 2},
+  boostTrack: {width: 28, height: 3, borderRadius: 2, overflow: 'hidden', backgroundColor: 'rgba(255, 255, 255, 0.3)'},
+  boostFill: {height: '100%', backgroundColor: HUD_WHITE},
   pedal: {
     width: 70,
     height: 70,
-    paddingHorizontal: 8,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 35,
     gap: 1,
   },
-  brake: {backgroundColor: '#18333de9', borderWidth: 1, borderColor: '#84bdc987'},
-  gas: {backgroundColor: '#9ef3d2'},
-  nitro: {backgroundColor: '#ffd48f'},
-  nitroOn: {backgroundColor: '#a1f5ff', borderColor: '#eaffff', borderWidth: 2},
   nitroCharging: {opacity: 0.5},
   nitroPressed: {opacity: 0.75},
-  pedalLabel: {color: '#221425', fontSize: 10, fontWeight: '900', letterSpacing: 0.55, textTransform: 'uppercase'},
-  brakeLabel: {color: '#f8f6ed'},
+  pedalLabel: {color: HUD_WHITE, fontSize: 10, fontWeight: '900', letterSpacing: 0.55, textTransform: 'uppercase'},
 });

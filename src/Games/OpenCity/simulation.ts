@@ -5,10 +5,11 @@ import expansion from './expansion.json';
 import {BIKES, isBike} from './bikes';
 import type {SavedLocation} from './progress';
 import {AIR_PADS, CAMPAIGN, isIsland, LANDING_PADS, VEHICLES, WATER_DOCKS, vehicleLength, type MissionId, type Parking, type VehicleId} from './campaign';
+import {airport, AIRPORT_PLANES, districtMall, districtMallWall, insideDistrictMall, isPlane, onAirportRunway} from './airportDistrict';
 
 export const DELIVERY_SECONDS = 90;
 export const SIMULATION_STEP = 1 / 60;
-export const NITRO_DURATION = 8;
+export const NITRO_DURATION = 4;
 const NITRO_TICKS = NITRO_DURATION / SIMULATION_STEP;
 export const DELIVERY_REWARD = 120;
 export const HARBOR_REWARD = 180;
@@ -48,6 +49,14 @@ const roadPickups: Parking[] = [
   {...city.parking, yaw: HALF_PI}, {...city.harbor.bay, yaw: 0},
   {x: 77, z: 55, yaw: 0}, {x: -72, z: 55, yaw: HALF_PI},
   ...city.streetsX.flatMap(x => city.streetsZ.map(z => ({x: x + 2.8, z: z + 11, yaw: 0}))),
+  ...city.streetsX.flatMap(x => city.streetsZ.slice(1).flatMap((end, index) => {
+    const start = city.streetsZ[index];
+    return [0.3, 0.55, 0.8].map(fraction => ({x: x + 2.8, z: start + (end - start) * fraction, yaw: 0}));
+  })),
+  ...city.streetsZ.flatMap(z => city.streetsX.slice(1).flatMap((end, index) => {
+    const start = city.streetsX[index];
+    return [0.25, 0.5, 0.75].map(fraction => ({x: start + (end - start) * fraction, z: z + 2.8, yaw: HALF_PI}));
+  })),
   ...[city.coast.road, ...highlands.roads.map(road => road.points), ...expansion.roads.map(road => road.points)].flatMap(points =>
     points.flatMap((point, index) => {
       if (index % (points.length < 20 ? 1 : 4) !== 0 || index === points.length - 1) return [];
@@ -62,6 +71,8 @@ export function createWorld(harborStage: HarborStage = 'pickup', pickup: Persona
   const heading = resumeAtMall ? 0 : HALF_PI;
   return {
     walking: true,
+    mallLevel: 0,
+    escalator: 0,
     heroX: resumeAtMall ? harbor.entrance.x : city.spawn.x,
     heroZ: resumeAtMall ? harbor.entrance.z - 2 : city.spawn.z,
     heroYaw: heading,
@@ -89,6 +100,8 @@ export function createWorld(harborStage: HarborStage = 'pickup', pickup: Persona
     roadPitch: 0,
     roadSuspension: 0,
     roadSuspensionSpeed: 0,
+    roadSafe: {...city.parking, yaw: HALF_PI},
+    roadRecoveries: 0,
     loanerReturn: null as PersonalVehicle | null,
     trafficReturn: null as PersonalVehicle | null,
     trafficSeat: -1,
@@ -137,6 +150,13 @@ export function galleriaHeight(x: number, z: number) {
 
 export function galleriaActivity(world: World) {
   'worklet';
+  if (world.walking && insideDistrictMall(world.heroX, world.heroZ) && !world.escalator) {
+    const {boutique, food, arcade, lounge} = districtMall;
+    if (world.mallLevel === boutique.level && Math.hypot(world.heroX - boutique.x, world.heroZ - boutique.z) < 3.5) return 'boutique';
+    if (world.mallLevel === food.level && Math.hypot(world.heroX - food.x, world.heroZ - food.z) < 3.5) return 'cafe';
+    if (world.mallLevel === arcade.level && Math.hypot(world.heroX - arcade.x, world.heroZ - arcade.z) < 3.5) return 'arcade';
+    if (world.mallLevel === lounge.level && Math.hypot(world.heroX - lounge.x, world.heroZ - lounge.z) < 3.5) return 'cafe';
+  }
   if (!world.walking || world.swimming || world.lift > 0.4 || !isInsideGalleria(world.heroX, world.heroZ) ||
     galleriaHeight(world.heroX, world.heroZ) > 0.6) return '';
   for (const venue of harbor.activities) {
@@ -174,6 +194,7 @@ export function freeSpace(x: number, z: number, radius: number, allowWater = fal
     || z - radius < north + 1 || z + radius > south - 1) {
     return false;
   }
+  if (districtMallWall(x, z)) return false;
   if (!allowWater && x + radius > east &&
     (!isIsland(x + radius, z - radius) || !isIsland(x + radius, z + radius) ||
       x - radius > east && (!isIsland(x - radius, z - radius) || !isIsland(x - radius, z + radius)))) return false;
@@ -196,11 +217,6 @@ export function freeSpace(x: number, z: number, radius: number, allowWater = fal
     }
   }
   return true;
-}
-
-export function groundHeight(x: number, z: number) {
-  'worklet';
-  return baseGroundHeight(x, z) + stuntHeight(x, z);
 }
 
 function baseGroundHeight(x: number, z: number) {
@@ -231,6 +247,12 @@ function baseGroundHeight(x: number, z: number) {
   return x > 71 ? 0.18 : 0;
 }
 
+// Worklet closures capture helpers when the module initializes.
+export function groundHeight(x: number, z: number) {
+  'worklet';
+  return baseGroundHeight(x, z) + stuntHeight(x, z);
+}
+
 export type TrafficPosition = {x: number; z: number; yaw?: number; length?: number; state?: 'moving' | 'parked' | 'claimed'};
 type PersonPosition = {x: number; z: number; health: number; child?: boolean;
   impact?: {time: number; x: number; z: number; lift: number; rise: number}};
@@ -253,7 +275,8 @@ function carFits(x: number, z: number, yaw: number, traffic: readonly TrafficPos
   const endOffset = length / 2 - radius;
   const dx = Math.sin(yaw) * endOffset;
   const dz = Math.cos(yaw) * endOffset;
-  if (isInsideGalleria(x, z) || isInsideGalleria(x + dx, z + dz) || isInsideGalleria(x - dx, z - dz)) return false;
+  if (isInsideGalleria(x, z) || isInsideGalleria(x + dx, z + dz) || isInsideGalleria(x - dx, z - dz) ||
+    insideDistrictMall(x, z) || insideDistrictMall(x + dx, z + dz) || insideDistrictMall(x - dx, z - dz)) return false;
   if (!freeSpace(x + dx, z + dz, radius) || !freeSpace(x - dx, z - dz, radius)) return false;
   const limit = 2.2 * 2.2;
   for (let index = -1; index < traffic.length; index += 1) {
@@ -312,6 +335,8 @@ function roofLift(x: number, z: number, elevation: number) {
   }
   const mallRoof = 7.14;
   if (mallRoof <= elevation + 0.06 && isInsideGalleria(x, z)) roof = Math.max(roof, mallRoof);
+  const skylineRoof = districtMall.floorHeight * districtMall.floors + 0.58;
+  if (skylineRoof <= elevation + 0.06 && insideDistrictMall(x, z)) roof = Math.max(roof, skylineRoof);
   return roof - ground;
 }
 
@@ -323,8 +348,42 @@ export function settleAircraft(x: number, z: number, altitude: number, dt: numbe
   return Math.max(landing, altitude - 5.5 * dt);
 }
 
+function roadSupport(x: number, z: number, yaw: number, length: number, elevation = -Infinity) {
+  'worklet';
+  const axle = Math.min(1.45, length * 0.28);
+  const dx = Math.sin(yaw) * axle, dz = Math.cos(yaw) * axle;
+  const ground = groundHeight(x, z);
+  const roof = Number.isFinite(elevation) ? ground + roofLift(x, z, elevation) : ground;
+  return Math.max(roof, (groundHeight(x + dx, z + dz) + groundHeight(x - dx, z - dz)) * 0.5);
+}
+
+function resetRoadMotion(world: World) {
+  'worklet';
+  world.roadY = roadSupport(world.carX, world.carZ, world.carYaw, world.roadLength);
+  world.roadVelocityY = 0;
+  world.roadAirborne = false;
+  world.roadPitch = 0;
+  world.roadSuspension = 0;
+  world.roadSuspensionSpeed = 0;
+  if (VEHICLES[world.vehicle].mode === 'road') {
+    world.roadSafe = {x: world.carX, z: world.carZ, yaw: world.carYaw};
+  }
+}
+
 export function restoreLocation(world: World, location: SavedLocation, allowVehicle: boolean) {
   'worklet';
+  if (location.walking && location.altitude < districtMall.floors * districtMall.floorHeight &&
+    insideDistrictMall(location.x, location.z)) {
+    const {escalators, floors, floorHeight} = districtMall;
+    world.mallLevel = Math.max(0, Math.min(floors - 1, Math.round(location.altitude / floorHeight)));
+    world.heroX = location.x;
+    world.heroZ = world.mallLevel > 0 && location.x > escalators.upX - 1.8 && location.x < escalators.downX + 1.8 &&
+      location.z > escalators.north && location.z < escalators.south ? escalators.south + 1.2 : location.z;
+    world.heroYaw = world.walkingYaw = world.moveYaw = location.yaw;
+    world.lift = world.mallLevel * floorHeight;
+    world.walking = true;
+    return true;
+  }
   if (!location.walking && allowVehicle && (VEHICLES[location.vehicle].mode !== 'air' || location.altitude <= 62)) {
     if (VEHICLES[location.vehicle].mode === 'road' && !carFits(location.x, location.z, location.yaw, [], null, vehicleLength(location.vehicle))) return false;
     world.vehicle = location.vehicle;
@@ -352,6 +411,7 @@ export function restoreLocation(world: World, location: SavedLocation, allowVehi
 
 export function cameraClearance(x: number, y: number, z: number) {
   'worklet';
+  if (y < districtMall.floors * districtMall.floorHeight + 0.6 && districtMallWall(x, z, y >= districtMall.floorHeight)) return false;
   if (z >= highlands.north && y < groundHeight(x, z) + 0.25) return false;
   const buildings = nearbyBuildings(x, z);
   for (const building of buildings || []) {
@@ -374,6 +434,12 @@ export function cameraClearance(x: number, y: number, z: number) {
 
 function heroFits(world: World, x: number, z: number, traffic: readonly TrafficPosition[] = []) {
   'worklet';
+  if (insideDistrictMall(world.heroX, world.heroZ) && world.lift <= districtMall.floors * districtMall.floorHeight) {
+    if (districtMallWall(x, z, world.mallLevel > 0) || (world.mallLevel > 0 && !insideDistrictMall(x, z))) return false;
+    const stairs = districtMall.escalators;
+    return world.mallLevel === 0 || x <= stairs.upX - 1.8 || x >= stairs.downX + 1.8 ||
+      z <= stairs.north || z >= stairs.south;
+  }
   if (!isIsland(x, z) && !isIsland(world.heroX, world.heroZ) &&
     (x > city.bounds.east) !== world.swimming && world.lift < 0.9) {
     let waterAccess = z >= city.coast.beach.north && z <= city.coast.beach.south;
@@ -408,13 +474,14 @@ export function canEnter(world: World) {
     const aircraftY = Math.max(0.18, groundHeight(world.carX, world.carZ)) + world.altitude;
     return !world.swimming && world.verticalSpeed === 0 && Math.abs(playerY - aircraftY) < 0.75 && Math.hypot(dx, dz) < 3.8;
   }
-  return !world.swimming && world.lift < 0.3 && Math.abs(along) < 1.7 && Math.abs(side) > 0.8 && Math.abs(side) < 2.8;
+  return !world.swimming && world.lift < 0.3 && Math.abs(along) < 1.7 &&
+    Math.abs(side) > (isBike(world.vehicle) ? 0.42 : 0.8) && Math.abs(side) < 2.8;
 }
 
 export function vehicleAtDoor(world: World, traffic: readonly TrafficCar[]) {
   'worklet';
   if (!world.walking || world.swimming || world.verticalSpeed !== 0 ||
-    world.lift < 4 && isInsideGalleria(world.heroX, world.heroZ)) return -1;
+    world.lift < 4 && isInsideGalleria(world.heroX, world.heroZ) || insideDistrictMall(world.heroX, world.heroZ)) return -1;
   let door = canEnter(world) ? -2 : -1;
   let nearest = door === -2 ? Math.hypot(world.heroX - world.carX, world.heroZ - world.carZ) : Infinity;
   const personal = world.trafficReturn;
@@ -422,10 +489,16 @@ export function vehicleAtDoor(world: World, traffic: readonly TrafficCar[]) {
     if (index === -2 || index === -1) continue;
     const car = index === -3 ? personal : traffic[index];
     if (!car) continue;
-    if (index >= 0 && (world.mission === 'running' || traffic[index].state === 'claimed' || traffic[index].speed > 2.3)) continue;
+    const plane = isPlane(car.vehicle);
+    if (index >= 0 && ((!plane && world.mission === 'running') || traffic[index].state === 'claimed' || traffic[index].speed > 2.3)) continue;
     const dx = world.heroX - car.x;
     const dz = world.heroZ - car.z;
-    const distance = Math.hypot(dx, dz);
+    const along = Math.sin(car.yaw) * dx + Math.cos(car.yaw) * dz;
+    const side = Math.cos(car.yaw) * dx - Math.sin(car.yaw) * dz;
+    const length = plane ? vehicleLength(car.vehicle) : 0;
+    const distance = plane
+      ? Math.hypot(Math.max(0, Math.abs(along) - length / 2), Math.max(0, Math.abs(side) - length * 0.48))
+      : Math.hypot(dx, dz);
     if (distance >= nearest || distance > 3.1) continue;
     const mode = VEHICLES[car.vehicle].mode;
     if (mode === 'air') {
@@ -433,9 +506,7 @@ export function vehicleAtDoor(world: World, traffic: readonly TrafficCar[]) {
       const aircraftY = Math.max(0.18, groundHeight(car.x, car.z)) + (car.altitude ?? 0);
       if (Math.abs(playerY - aircraftY) >= 0.75) continue;
     } else if (world.lift > 0.3) continue;
-    const along = Math.sin(car.yaw) * dx + Math.cos(car.yaw) * dz;
-    const side = Math.cos(car.yaw) * dx - Math.sin(car.yaw) * dz;
-    if (mode === 'road' && (Math.abs(along) >= 2.15 || Math.abs(side) < 0.85 || Math.abs(side) >= 2.8)) continue;
+    if (mode === 'road' && (Math.abs(along) >= 2.15 || Math.abs(side) < (isBike(car.vehicle) ? 0.42 : 0.85) || Math.abs(side) >= 2.8)) continue;
     nearest = distance;
     door = index;
   }
@@ -529,6 +600,10 @@ export function toggleVehicle(world: World) {
     return;
   }
   if (VEHICLES[world.vehicle].mode === 'air') {
+    if (isPlane(world.vehicle) && (world.altitude > 0.48 || Math.abs(world.speed) > 2.5)) {
+      world.exitBlocked = true;
+      return;
+    }
     exitVehicle(world);
     return;
   }
@@ -550,6 +625,7 @@ function parkVehicle(world: World, vehicle: VehicleId, place: Parking & {altitud
   world.exitRequested = false;
   world.exitBlocked = false;
   world.nitro = 1;
+  world.bikeCharge = 1;
   world.boosting = false;
   world.boostTicks = 0;
   world.roadTopSpeed = 0;
@@ -741,25 +817,6 @@ export function startNitro(world: World) {
 
 const ROAD_GRAVITY = 18;
 
-function resetRoadMotion(world: World) {
-  'worklet';
-  world.roadY = roadSupport(world.carX, world.carZ, world.carYaw, world.roadLength);
-  world.roadVelocityY = 0;
-  world.roadAirborne = false;
-  world.roadPitch = 0;
-  world.roadSuspension = 0;
-  world.roadSuspensionSpeed = 0;
-}
-
-function roadSupport(x: number, z: number, yaw: number, length: number, elevation = -Infinity) {
-  'worklet';
-  const axle = Math.min(1.45, length * 0.28);
-  const dx = Math.sin(yaw) * axle, dz = Math.cos(yaw) * axle;
-  const ground = groundHeight(x, z);
-  const roof = Number.isFinite(elevation) ? ground + roofLift(x, z, elevation) : ground;
-  return Math.max(roof, (groundHeight(x + dx, z + dz) + groundHeight(x - dx, z - dz)) * 0.5);
-}
-
 function settleSuspension(world: World, dt: number) {
   'worklet';
   world.roadSuspensionSpeed += (-100 * world.roadSuspension - 15 * world.roadSuspensionSpeed) * dt;
@@ -854,10 +911,12 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
     world.reverseHold = 0;
     const topSpeed = world.roadTopSpeed || VEHICLES[world.vehicle].speed;
     const maxSpeed = topSpeed + (world.vehicle === 'ferrari' && world.trafficSeat < 0 ? level * 3 : 0) +
-      (world.boosting ? bike ? 7 : 23 : 0);
+      (world.boosting ? bike?.boost ?? 23 : 0);
     const throttle = world.boosting ? 1 : gas;
     const target = maxSpeed * throttle;
-    const acceleration = speed > target ? 6 : bike ? bike.acceleration * (195 / bike.weight) ** 0.2 * (0.6 + world.bikeCharge * 0.4) : world.boosting ? 25 : 12 + level * 1.3;
+    const acceleration = speed > target ? 6 : bike
+      ? bike.acceleration * (195 / bike.weight) ** 0.2 * (0.6 + world.bikeCharge * 0.4) + (world.boosting ? 15 : 0)
+      : world.boosting ? 25 : 12 + level * 1.3;
     speed = approach(speed, target, acceleration * dt);
   }
 
@@ -865,17 +924,48 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
   const grip = Math.min(1, Math.abs(speed) / 2.2);
   const turnRate = (bike ? 2.0 * bike.handling : 2.0 * world.roadGrip) / (1 + Math.abs(speed) * (bike ? 0.047 : 0.055));
   const yaw = world.carYaw - world.steering * Math.sign(speed) * grip * turnRate * dt;
-  const nextX = world.carX + Math.sin(yaw) * speed * dt;
-  const nextZ = world.carZ + Math.cos(yaw) * speed * dt;
+  const dx = Math.sin(yaw) * speed * dt;
+  const dz = Math.cos(yaw) * speed * dt;
+  let nextX = world.carX + dx;
+  let nextZ = world.carZ + dz;
   const backup = world.trafficReturn;
   const parked = backup && VEHICLES[backup.vehicle].mode === 'road' ? backup : null;
   const impactSpeed = Math.abs(speed);
   const onRoof = oldGround > groundHeight(world.carX, world.carZ) + 1.4;
   const canKnockBack = impactSpeed >= 5 && !onRoof;
-  const canMove = onRoof
+  let canMove = onRoof
     ? cameraClearance(nextX, oldGround + 0.8, nextZ) && nextX > expansion.westLimit + 2 &&
       nextX < expansion.eastLimit - 2 && nextZ > city.bounds.north + 2 && nextZ < city.bounds.south - 2
     : carFits(nextX, nextZ, yaw, traffic, parked, world.roadLength, people, canKnockBack);
+  if (!canMove && !onRoof && impactSpeed > 0.01) {
+    const xFirst = Math.abs(dx) >= Math.abs(dz);
+    for (const slideX of [xFirst, !xFirst]) {
+      const distance = slideX ? dx : dz;
+      if (Math.abs(distance) < 0.001) continue;
+      const slideToX = slideX ? nextX : world.carX;
+      const slideToZ = slideX ? world.carZ : nextZ;
+      if (carFits(slideToX, slideToZ, yaw, traffic, parked, world.roadLength, people)) {
+        nextX = slideToX;
+        nextZ = slideToZ;
+        speed = Math.sign(speed) * Math.abs(distance) / dt * 0.65;
+        canMove = true;
+        break;
+      }
+    }
+  }
+  if (canMove && !onRoof) {
+    const distance = Math.hypot(nextX - world.carX, nextZ - world.carZ);
+    const samples = Math.ceil(distance / 0.4);
+    for (let i = 1; i < samples; i += 1) {
+      const fraction = i / samples;
+      const x = world.carX + (nextX - world.carX) * fraction;
+      const z = world.carZ + (nextZ - world.carZ) * fraction;
+      if (!carFits(x, z, yaw, [], null, world.roadLength)) {
+        canMove = false;
+        break;
+      }
+    }
+  }
   if (canMove) {
     if (canKnockBack) {
       const sin = Math.sin(yaw);
@@ -901,6 +991,11 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
     world.carX = nextX;
     world.carZ = nextZ;
     world.carYaw = yaw;
+    if (!onRoof) {
+      world.roadSafe.x = nextX;
+      world.roadSafe.z = nextZ;
+      world.roadSafe.yaw = yaw;
+    }
   } else {
     speed = 0;
     // Allow the wheels to turn the car away from an obstacle if the new footprint is clear.
@@ -930,9 +1025,43 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
   }
 }
 
+function recoverStuckRoadVehicle(world: World, traffic: readonly TrafficPosition[], people: readonly PersonPosition[]) {
+  'worklet';
+  const overWater = world.carX > city.bounds.east && !isIsland(world.carX, world.carZ);
+  const inWater = overWater && (!world.roadAirborne || world.roadY <= city.water.surface + 0.1);
+  if (!inWater && (world.roadAirborne || world.roadY > groundHeight(world.carX, world.carZ) + 0.8 ||
+    carFits(world.carX, world.carZ, world.carYaw, [], null, world.roadLength))) return false;
+  const {x, z, yaw} = world.roadSafe;
+  let recovery = world.roadSafe;
+  if (!carFits(x, z, yaw, traffic, null, world.roadLength, people)) {
+    let distance = Infinity;
+    recovery = {...city.parking, yaw: HALF_PI};
+    for (const pickup of roadPickups) {
+      const range = Math.hypot(pickup.x - world.carX, pickup.z - world.carZ);
+      if (range < distance && carFits(pickup.x, pickup.z, pickup.yaw, traffic, null, world.roadLength, people)) {
+        distance = range;
+        recovery = pickup;
+      }
+    }
+  }
+  world.carX = recovery.x;
+  world.carZ = recovery.z;
+  world.carYaw = recovery.yaw;
+  world.speed = 0;
+  world.steering = 0;
+  world.boostTicks = 0;
+  world.boosting = false;
+  world.reverseHold = 0;
+  world.exitRequested = false;
+  world.exitBlocked = false;
+  world.roadRecoveries += 1;
+  resetRoadMotion(world);
+  return true;
+}
+
 export function jump(world: World, forwardYaw = world.heroYaw) {
   'worklet';
-  if (!world.walking || world.swimming || world.verticalSpeed !== 0) return false;
+  if (!world.walking || world.swimming || world.verticalSpeed !== 0 || insideDistrictMall(world.heroX, world.heroZ)) return false;
   if (world.lift > 0 && roofLift(world.heroX, world.heroZ,
     groundHeight(world.heroX, world.heroZ) + world.lift) < world.lift - 0.05) return false;
   world.verticalSpeed = 5.1;
@@ -941,8 +1070,79 @@ export function jump(world: World, forwardYaw = world.heroYaw) {
   return true;
 }
 
+function flyPlane(world: World, steer: number, gas: number, brake: number, climb: boolean, descend: boolean, dt: number) {
+  'worklet';
+  const plane = world.vehicle === 'passengerJet' ? AIRPORT_PLANES[0] : AIRPORT_PLANES[1];
+  const airborne = world.altitude > 0.18;
+  const target = airborne ? Math.max(plane.takeoff * 0.9, gas * VEHICLES[world.vehicle].speed) : gas * VEHICLES[world.vehicle].speed;
+  const speed = approach(world.speed, brake > 0.05 ? (airborne ? plane.takeoff * 0.85 : 0) : target,
+    dt * (brake > 0.05 ? 22 : world.vehicle === 'passengerJet' ? 12 : 14));
+  world.steering += (steer - world.steering) * (1 - Math.exp(-6 * dt));
+  const yaw = world.carYaw - world.steering * (airborne ? 0.75 : 0.95 * Math.min(1, speed / 4)) * dt;
+  const x = world.carX + Math.sin(yaw) * speed * dt;
+  const z = world.carZ + Math.cos(yaw) * speed * dt;
+  const onRunway = onAirportRunway(x, z);
+  if (climb && (airborne || onRunway && speed >= plane.takeoff)) world.altitude = Math.min(120, world.altitude + 9.5 * dt);
+  if (descend && airborne) world.altitude = Math.max(onRunway ? 0 : Math.min(5.5, world.altitude), world.altitude - 7 * dt);
+  const oldGround = Math.max(0.18, groundHeight(world.carX, world.carZ));
+  const nextGround = Math.max(0.18, groundHeight(x, z));
+  const height = oldGround + world.altitude;
+  const grounded = world.altitude <= 0.18;
+  const airportGround = x > airport.west && x < airport.east && z > airport.north && z < airport.south;
+  const inBounds = x > expansion.westLimit + 2 && x < expansion.eastLimit - 2 && z > city.bounds.north + 2 && z < city.bounds.south - 2;
+  const aboveMall = !insideDistrictMall(x, z) || height > districtMall.floorHeight * districtMall.floors + 1;
+  const clear = grounded ? airportGround : aboveMall && height > nextGround + 0.1 && cameraClearance(x, height + 1, z);
+  if (inBounds && clear) {
+    world.carX = x;
+    world.carZ = z;
+    if (!grounded) world.altitude = Math.max(0.2, height - nextGround);
+  }
+  world.speed = inBounds && clear ? speed : 0;
+  world.carYaw = yaw;
+  world.roadPitch += (((climb && !grounded ? -0.18 : descend && !grounded ? 0.12 : 0) - world.roadPitch) * Math.min(1, dt * 5));
+  if (world.exitBlocked && grounded && world.speed < 2.5) world.exitBlocked = false;
+}
+
+function updateDistrictMall(world: World, forwardZ: number, dt: number) {
+  'worklet';
+  const stairs = districtMall.escalators;
+  if (world.escalator === 0) {
+    if (world.mallLevel + 1 < districtMall.floors && Math.abs(world.heroX - stairs.upX) < stairs.halfWidth &&
+      world.heroZ >= stairs.north - 1.6 && world.heroZ <= stairs.north + 0.1 && forwardZ > 0.07) {
+      world.escalator = 1;
+      world.heroZ = stairs.north;
+    } else if (world.mallLevel > 0 && Math.abs(world.heroX - stairs.downX) < stairs.halfWidth &&
+      world.heroZ >= stairs.south - 0.1 && world.heroZ <= stairs.south + 1.6 && forwardZ < -0.07) {
+      world.escalator = -1;
+      world.heroZ = stairs.south;
+    }
+  }
+  const travel = stairs.south - stairs.north;
+  if (world.escalator) {
+    const goingUp = world.escalator === 1;
+    world.heroX = goingUp ? stairs.upX : stairs.downX;
+    world.heroZ += world.escalator * 3.65 * dt;
+    world.heroYaw = goingUp ? 0 : Math.PI;
+    world.heroPace = 0;
+    if (goingUp ? world.heroZ >= stairs.south : world.heroZ <= stairs.north) {
+      world.mallLevel += world.escalator;
+      world.heroZ = goingUp ? stairs.south + 0.8 : stairs.north - 0.8;
+      world.escalator = 0;
+    }
+  }
+  const fraction = world.escalator > 0 ? (world.heroZ - stairs.north) / travel :
+    world.escalator < 0 ? -(stairs.south - world.heroZ) / travel : 0;
+  world.lift = (world.mallLevel + fraction) * districtMall.floorHeight;
+  world.verticalSpeed = 0;
+  world.leapSpeed = 0;
+}
+
 function driveSpecialVehicle(world: World, steer: number, gas: number, brake: number, climb: boolean, descend: boolean, dt: number) {
   'worklet';
+  if (isPlane(world.vehicle)) {
+    flyPlane(world, steer, gas, brake, climb, descend, dt);
+    return;
+  }
   const vehicle = VEHICLES[world.vehicle];
   const airborne = vehicle.mode === 'air';
   const yaw = world.carYaw - steer * (airborne ? 1.6 : 1.3) * dt;
@@ -1000,6 +1200,7 @@ export function stepWorld(
       world.altitude = settleAircraft(world.carX, world.carZ, world.altitude, dt);
     }
     const yaw = world.walkingYaw + orbit;
+    const districtInterior = insideDistrictMall(world.heroX, world.heroZ);
     const input = Math.min(1, Math.hypot(steer, forward));
     const autoForward = autoRun && input < 0.12 && !world.swimming;
     world.sprinting = !world.swimming && (autoRun || input >= (world.sprinting ? 0.81 : 0.94));
@@ -1012,7 +1213,7 @@ export function stepWorld(
       dx = world.swimX;
       dz = world.swimZ;
     }
-    const flying = !world.swimming && climb && (world.lift > 0 || world.verticalSpeed > 0);
+    const flying = !districtInterior && !world.swimming && climb && (world.lift > 0 || world.verticalSpeed > 0);
     if (flying) world.leapSpeed = 0;
     const leaping = !flying && !world.swimming && world.leapSpeed > 0 && (world.lift > 0 || world.verticalSpeed !== 0);
     if (leaping) {
@@ -1030,7 +1231,7 @@ export function stepWorld(
     const wasMoving = world.stride > 0.10;
     world.stride = targetSpeed ? approach(world.stride, targetSpeed, (world.stride > targetSpeed ? 15 : 10.5) * dt) : 0;
     world.heroPace = 0;
-    if (targetSpeed) {
+    if (targetSpeed && !world.escalator) {
       const previousX = world.heroX;
       const previousZ = world.heroZ;
       const requestedYaw = Math.atan2(dx, dz);
@@ -1069,7 +1270,9 @@ export function stepWorld(
       world.swimX = inWater ? dx * 0.65 : 0;
       world.swimZ = inWater ? dz * 0.65 : 0;
     }
-    if (world.swimming) {
+    if (insideDistrictMall(world.heroX, world.heroZ) && world.lift < districtMall.floors * districtMall.floorHeight) {
+      updateDistrictMall(world, dz, dt);
+    } else if (world.swimming) {
       world.verticalSpeed += (-world.lift * 17 - world.verticalSpeed * 5) * dt;
       world.lift += world.verticalSpeed * dt;
     } else if (world.lift > 0 || world.verticalSpeed !== 0) {
@@ -1083,8 +1286,14 @@ export function stepWorld(
       }
     }
   } else {
-    if (VEHICLES[world.vehicle].mode === 'road') drive(world, carSteer, throttle, brake, engineLevel, dt, traffic, people);
-    else driveSpecialVehicle(world, carSteer, throttle, brake, climb, descend, dt);
+    if (VEHICLES[world.vehicle].mode === 'road') {
+      if (!recoverStuckRoadVehicle(world, traffic, people)) {
+        drive(world, carSteer, throttle, brake, engineLevel, dt, traffic, people);
+        if (!world.walking && (world.roadAirborne || world.carX > city.bounds.east || world.speed === 0)) {
+          recoverStuckRoadVehicle(world, traffic, people);
+        }
+      }
+    } else driveSpecialVehicle(world, carSteer, throttle, brake, climb, descend, dt);
   }
 
   if (world.harborStage === 'drive' && Math.abs(world.speed) < 1.8 &&

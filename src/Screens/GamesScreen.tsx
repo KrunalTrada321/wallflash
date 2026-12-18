@@ -17,6 +17,7 @@ import { colors } from '../Styling/colors';
 import ShortBanner from '../Components/ShortBanner';
 import LinearGradient from 'react-native-linear-gradient';
 import { LEVEL_PROGRESS_KEY, readLevel, TOTAL_LEVELS } from '../Games/TwinsConnect/puzzle';
+import {openCityTypography} from '../Games/OpenCity/typography';
 
 export default function GamesScreen() {
   const navigation = useNavigation<any>();
@@ -51,11 +52,14 @@ export default function GamesScreen() {
               style={styles.imageBg}
               imageStyle={{borderRadius: scale(20)}}>
               <LinearGradient
-                colors={['transparent', '#101f22c9', '#101f22']}
-                style={[styles.gradient, styles.cityGradient]}>
-                <View style={styles.contentWrapper}>
-                  <Text style={styles.gameTitle}>Open City</Text>
-                  <Text style={styles.gameSubtitle}>Explore the waterfront</Text>
+                colors={['#101f22ed', '#101f22aa', '#101f220d']}
+                locations={[0, 0.5, 1]}
+                start={{x: 0, y: 0.5}}
+                end={{x: 1, y: 0.5}}
+                style={styles.cityGradient}>
+                <View style={styles.cityCopy}>
+                  <Text style={[openCityTypography.title, styles.cityTitle]} adjustsFontSizeToFit numberOfLines={1}>Open City</Text>
+                  <Text style={[openCityTypography.title, styles.citySubtitle]}>Explore the waterfront</Text>
                 </View>
                 <View style={styles.cityPlay}>
                   <Ionicons name="play" size={scale(17)} color="#162a2a" />
@@ -211,12 +215,6 @@ const styles = StyleSheet.create({
     height: '100%',
     justifyContent: 'flex-end',
   },
-  gradient: {
-    width: '100%',
-    height: '75%',
-    justifyContent: 'flex-end',
-    borderRadius: scale(20),
-  },
   twinsImage: {
     borderRadius: scale(20),
     backgroundColor: '#281637',
@@ -248,21 +246,36 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cityGradient: {flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between'},
+  cityGradient: {
+    flex: 1,
+    justifyContent: 'center',
+    borderRadius: scale(20),
+  },
   cityPlay: {
+    position: 'absolute',
+    right: scale(16),
+    bottom: scale(15),
     width: scale(42),
     height: scale(42),
-    marginRight: scale(16),
-    marginBottom: scale(15),
     borderRadius: scale(21),
     backgroundColor: '#a3e2c4',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  contentWrapper: {
-    paddingHorizontal: scale(16),
-    paddingBottom: scale(16),
-    paddingTop: scale(8),
+  cityCopy: {
+    width: '56%',
+    paddingHorizontal: scale(8),
+  },
+  cityTitle: {
+    fontSize: scale(38),
+    letterSpacing: scale(-1.1),
+    textAlign: 'center',
+  },
+  citySubtitle: {
+    fontSize: scale(12),
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: scale(2),
   },
   gameTitle: {
     color: '#FFF',
@@ -272,12 +285,6 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 6,
     marginBottom: scale(3),
-  },
-  gameSubtitle: {
-    color: '#CBD5E1',
-    fontSize: scale(11.5),
-    fontWeight: '600',
-    marginBottom: scale(10),
   },
   progressRow: {
     flexDirection: 'row',

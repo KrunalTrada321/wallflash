@@ -87,10 +87,20 @@ test('calling a bike from the coast places it near the player and keeps the play
   world.heroX = coast.x;
   world.heroZ = coast.z;
 
-  expect(dispatchVehicle(world, 'scooter', [])).toBe(true);
+  expect(dispatchVehicle(world, 'superbike', [])).toBe(true);
   expect(world.walking).toBe(true);
-  expect(world.vehicle).toBe('scooter');
+  expect(world.vehicle).toBe('superbike');
   expect(Math.hypot(world.carX - coast.x, world.carZ - coast.z)).toBeLessThan(45);
+});
+
+test('retired bikes refund the original prices once and preserve a saved player position', () => {
+  const previous = {...initialProgress, cash: 15, owned: ['ferrari', 'scooter', 'naked', 'naked', 'cruiser', 'cometBike']};
+  const migrated = decodeProgress(JSON.stringify(previous));
+  expect(migrated.owned).toEqual(['ferrari', 'cometBike']);
+  expect(migrated.cash).toBe(1865);
+  expect(decodeProgress(JSON.stringify(migrated)).cash).toBe(1865);
+  expect(decodeLocation(JSON.stringify({...location, vehicle: 'scooter', walking: false})))
+    .toMatchObject({x: location.x, z: location.z, vehicle: 'ferrari', walking: true});
 });
 
 test('the highlands use the rendered terrain triangles and connect to the city GPS', () => {

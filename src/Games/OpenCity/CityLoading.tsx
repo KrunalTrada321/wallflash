@@ -3,6 +3,7 @@ import {Animated, Easing, Pressable, StyleSheet, Text, View} from 'react-native'
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import {CITY_ASSET_COUNT} from './CityScene';
+import {openCityTypography} from './typography';
 
 const cover = require('../../assets/game/open-city/open_city_loading.jpg');
 
@@ -66,7 +67,7 @@ export default function CityLoading({assets, ready, failed, finish, retry, back}
         opacity: intro, transform: [{translateY: intro.interpolate({inputRange: [0, 1], outputRange: [17, 0]})}],
       }]}>
         <Text style={styles.place}>THE WATERFRONT</Text>
-        <Text accessibilityRole="header" style={styles.title} adjustsFontSizeToFit numberOfLines={1}>OPEN CITY</Text>
+        <Text accessibilityRole="header" style={[openCityTypography.title, styles.title]} adjustsFontSizeToFit numberOfLines={1}>Open City</Text>
         <View style={styles.divider} />
       </Animated.View>
       <View style={styles.footer}>
@@ -97,7 +98,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#172a30d9', borderWidth: 1, borderColor: '#a8cabb46', alignItems: 'center', justifyContent: 'center'},
   titleBlock: {position: 'absolute', left: '7%', right: '20%', top: '33%'},
   place: {color: '#a5eacb', fontSize: 12, fontWeight: '800', letterSpacing: 3.5},
-  title: {marginLeft: -3, color: '#f6f5e9', fontSize: 68, fontStyle: 'italic', fontWeight: '900', letterSpacing: -2},
+  title: {marginLeft: -3, fontSize: 68, letterSpacing: -2},
   divider: {width: 54, height: 3, marginTop: 5, borderRadius: 2, backgroundColor: '#96e6c6'},
   footer: {position: 'absolute', bottom: '9%', left: '7%', width: '46%', maxWidth: 380, gap: 8},
   statusRow: {flexDirection: 'row', justifyContent: 'space-between', gap: 8},

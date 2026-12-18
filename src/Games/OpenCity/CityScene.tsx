@@ -22,7 +22,9 @@ import {
 import type {SharedValue} from 'react-native-reanimated';
 import {useRunOnJS, useSharedValue, type ISharedValue} from 'react-native-worklets-core';
 import city from './waterfront.json';
-import {BIKE_IDS, bikeTelemetry, isBike, type BikeId} from './bikes';
+import bikeTraffic from './bikeTraffic.json';
+import {districtMall, insideDistrictMall, isPlane} from './airportDistrict';
+import {BIKES, BIKE_IDS, bikeTelemetry, isBike, type BikeId} from './bikes';
 import {OUTFITS, type OutfitId} from './outfits';
 import supercars from './supercars.json';
 import ownedCars from './ownedCars.json';
@@ -60,7 +62,7 @@ import {animationInView, frameDelta, selectCrowd} from './runtime';
 import {useCityPerformance} from './performance';
 import CrowdModels, {CROWD_MODEL_COUNT, CROWD_COPIES, CROWD_CAPACITY, VISIBLE_CROWD_LIMIT} from './CrowdModels';
 import {
-  attackPeople, COUNTER_LENGTH, PUNCH_CONTACT, createPeople, createTraffic, KNOCKDOWN_SECONDS, PUBLIC_BIKES, PUBLIC_HELICOPTER_INDEX, TRAFFIC_COUNT, TRAFFIC_ENTITY_COUNT,
+  attackPeople, COUNTER_LENGTH, PUNCH_CONTACT, createPeople, createTraffic, FIRST_PUBLIC_BIKE_INDEX, FIRST_PUBLIC_PLANE_INDEX, KNOCKDOWN_SECONDS, PUBLIC_HELICOPTER_INDEX, TRAFFIC_COUNT, TRAFFIC_ENTITY_COUNT,
   updatePerson, updateTraffic, weaponInfo, type StreetAction, type Weapon,
 } from './streetLife';
 
@@ -74,10 +76,7 @@ const CHECKPOINT_MODEL = {uri: 'open-city/checkpoint.glb'};
 const FLEET_MODEL = {uri: 'open-city/car_pack_fleet.glb'};
 const BOOST_FLAME_MODEL = {uri: 'open-city/nitro_flame.glb'};
 const FLEET_EXHAUST = ownedCars;
-const OTHER_EXHAUST = {
-  ferrari: {exhausts: [-0.165, 0, 0.165], exhaustY: 0.33, length: 4.52},
-  scooter: {exhausts: [0.24], exhaustY: 0.31, length: 2.00},
-};
+const FERRARI_EXHAUST = {exhausts: [-0.165, 0, 0.165], exhaustY: 0.33, length: 4.52};
 const GUN_MODEL = {uri: 'open-city/service_rifle.glb'};
 const TRACE_MODEL = {uri: 'open-city/shot_trace.glb'};
 const FLASH_MODEL = {uri: 'open-city/shot_flash.glb'};
@@ -86,12 +85,18 @@ const BOAT_MODEL = {uri: 'open-city/dispatch_boat.glb'};
 const HELICOPTER_MODEL = {uri: 'open-city/dispatch_helicopter.glb'};
 const ROTOR_MODEL = {uri: 'open-city/helicopter_rotor.glb'};
 const RIPPLE_MODEL = {uri: 'open-city/ripple.glb'};
-const BIKE_MODEL = {uri: 'open-city/player_bikes.glb'};
+const BIKE_MODEL: number = require('../../assets/game/open-city/scene/player_bikes.glb');
+const DISTRICT_MODEL: number = require('../../assets/game/open-city/scene/westhaven.glb');
+const SKY_MODEL: number = require('../../assets/game/open-city/scene/city_sky.glb');
+const PASSENGER_MODEL: number = require('../../assets/game/open-city/scene/passenger_jet.glb');
+const TAILDRAGGER_MODEL: number = require('../../assets/game/open-city/scene/taildragger.glb');
 const VERTICAL: [number, number, number] = [0, 1, 0];
 const AXLE: Float3 = [1, 0, 0];
 const FORWARD: Float3 = [0, 0, 1];
 const BOOST_FLAME_INSTANCES = {instanceCount: 3};
 const HELICOPTER_INSTANCES = {instanceCount: 2};
+const TRAFFIC_RIDER_OUTFITS = [OUTFITS.track, OUTFITS.workwear, OUTFITS.racing];
+const HERO_INSTANCES = {instanceCount: 1 + bikeTraffic.filter(bike => bike.route >= 0).length, shouldReleaseSourceData: false};
 const IBL_SOURCE = {uri: 'RNF_default_env_ibl.ktx'};
 const CITY_LIGHTING = [
   {sky: '#a7c4d7', ambient: 20_000, intensity: 40_000, kelvin: 4200, direction: [-0.8, -0.35, -0.45]},
@@ -101,7 +106,7 @@ const CITY_LIGHTING = [
 // Keep the image sharp in both modes. Adapt background CPU work, never pixel density.
 const SCENE_RESOLUTION: DynamicResolutionOptions = {enabled: false, minScale: [1, 1], maxScale: [1, 1]};
 let nextSceneId = 0;
-export const CITY_ASSET_COUNT = 17 + CROWD_MODEL_COUNT;
+export const CITY_ASSET_COUNT = 21 + CROWD_MODEL_COUNT;
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
 export type JobCommand = {serial: number; id: MissionId | null; attempt: number; checkpoint: number; remaining: number;
   resume?: boolean; harborStage?: HarborStage};
@@ -110,6 +115,8 @@ export type VehicleCommand = {serial: number; vehicle: VehicleId; pad: number};
 export type GameHud = {
   walking: boolean;
   canInteract: boolean;
+  bikePickup: 'ride' | 'take' | null;
+  districtMallLevel: number | null;
   vehicleLabel: string;
   exitRequested: boolean;
   exitBlocked: boolean;
@@ -149,6 +156,7 @@ export type GameHud = {
   health: number;
   hurt: boolean;
   recovered: number;
+  roadRecoveries: number;
   activity: string;
   harborStage: HarborStage;
   harborAction: HarborAction;
@@ -217,7 +225,7 @@ function interpolateAngle(from: number, to: number, amount: number) {
 type Actor = {entity: Entity; animator: ReturnType<FilamentInstance['createAnimator']>; idle: number; walk: number; run: number;
   walkDuration: number; runDuration: number; jump: number; jumpDuration: number; punch: number; punchDuration: number;
   jab: number; cross: number; guard: number; down: number; fly: number; recoil: number; jabUpper: number; crossUpper: number; guardUpper: number;
-  talk: number; aim: number; fire: number; fireDuration: number};
+  talk: number; aim: number; fire: number; ride: number; fireDuration: number};
 
 function actor(instance: FilamentInstance, names: NameComponentManager): Actor {
   const animator = instance.createAnimator(names);
@@ -229,6 +237,7 @@ function actor(instance: FilamentInstance, names: NameComponentManager): Actor {
   let talk = -1;
   let aim = -1;
   let fire = -1;
+  let ride = -1;
   let jab = -1, cross = -1, guard = -1, down = -1, fly = -1, recoil = -1;
   let jabUpper = -1, crossUpper = -1, guardUpper = -1;
   for (let i = 0; i < animator.getAnimationCount(); i += 1) {
@@ -241,6 +250,7 @@ function actor(instance: FilamentInstance, names: NameComponentManager): Actor {
     if (name.endsWith('_Talk')) talk = i;
     if (name.endsWith('_Aim')) aim = i;
     if (name.endsWith('_RifleFire')) fire = i;
+    if (name.endsWith('_Ride')) ride = i;
     if (name.endsWith('_BoxJab')) jab = i;
     if (name.endsWith('_BoxCross')) cross = i;
     if (name.endsWith('_BoxGuard')) guard = i;
@@ -251,7 +261,7 @@ function actor(instance: FilamentInstance, names: NameComponentManager): Actor {
     if (name.endsWith('_BoxCrossUpper')) crossUpper = i;
     if (name.endsWith('_BoxGuardUpper')) guardUpper = i;
   }
-  return {entity: instance.getRoot(), animator, idle, walk, run, jump: jumpClip, punch, talk, aim, fire,
+  return {entity: instance.getRoot(), animator, idle, walk, run, jump: jumpClip, punch, talk, aim, fire, ride,
     jab, cross, guard, down, fly, recoil, jabUpper, crossUpper, guardUpper,
     fireDuration: fire >= 0 ? animator.getAnimationDuration(fire) : 0,
     jumpDuration: jumpClip >= 0 ? animator.getAnimationDuration(jumpClip) : 0,
@@ -320,6 +330,7 @@ function createDrawState(world: World) {
     trafficRenderX: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
     trafficRenderZ: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
     trafficRenderYaw: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
+    trafficRenderLean: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
     trainerAltitude: -1,
     trafficTime: 0,
     door: -1,
@@ -417,8 +428,12 @@ function SceneContent(props: SceneProps) {
   const cityModel = useModel(CITY_MODEL);
   const expansionModel = useModel(EXPANSION_MODEL);
   const stuntModel = useModel(STUNT_MODEL);
+  const districtModel = useModel(DISTRICT_MODEL);
+  const skyModel = useModel(SKY_MODEL);
+  const passengerModel = useModel(PASSENGER_MODEL);
+  const taildraggerModel = useModel(TAILDRAGGER_MODEL);
   const capeModel = useModel(FLIGHT_CAPE_MODEL, {addToScene: false});
-  const heroModel = useModel(HERO_MODEL, {shouldReleaseSourceData: false});
+  const heroModel = useModel(HERO_MODEL, HERO_INSTANCES);
   const [crowdAssets, setCrowdAssets] = useState<(FilamentAsset | undefined)[]>(() => Array(CROWD_MODEL_COUNT).fill(undefined));
   const registerCrowd = useCallback((index: number, asset: FilamentAsset | undefined) => {
     setCrowdAssets(current => {
@@ -451,26 +466,68 @@ function SceneContent(props: SceneProps) {
   const cityAsset = cityModel.state === 'loaded' ? cityModel.asset : undefined;
   const expansionAsset = expansionModel.state === 'loaded' ? expansionModel.asset : undefined;
   const stuntAsset = stuntModel.state === 'loaded' ? stuntModel.asset : undefined;
+  const districtAsset = districtModel.state === 'loaded' ? districtModel.asset : undefined;
+  const escalatorBelts = useMemo(() => districtAsset && Array.from({length: districtMall.floors - 1}, (_, level) => ({
+    up: districtAsset.getFirstEntityByName('escalator_up_' + level),
+    down: districtAsset.getFirstEntityByName('escalator_down_' + level),
+  })), [districtAsset]);
+  const skyAsset = skyModel.state === 'loaded' ? skyModel.asset : undefined;
+  const skyDay = useMemo(() => skyAsset?.getFirstEntityByName('sky_day'), [skyAsset]);
+  const skyNight = useMemo(() => skyAsset?.getFirstEntityByName('sky_night'), [skyAsset]);
+  const passengerJet = passengerModel.state === 'loaded' ? passengerModel.rootEntity : undefined;
+  const taildragger = taildraggerModel.state === 'loaded' ? taildraggerModel.rootEntity : undefined;
   const capeAsset = capeModel.state === 'loaded' ? capeModel.asset : undefined;
   const capeEntity = capeModel.state === 'loaded' ? capeModel.rootEntity : undefined;
   const carAsset = car.state === 'loaded' ? car.asset : undefined;
   const heroAsset = heroModel.state === 'loaded' ? heroModel.asset : undefined;
+  const heroInstances = useMemo(() => heroAsset?.getAssetInstances().map(instance => {
+    const entities = instance.getEntities();
+    const named = (name: string) => entities.find(entity => nameComponentManager.getEntityName(entity) === name);
+    return {
+      instance, body: named('BaseHuman'), hand: named('Palm.R'),
+      accessories: [named('Sunglasses'), named('Gold curb chain')],
+    };
+  }), [heroAsset, nameComponentManager]);
+  const player = heroInstances?.[0];
+  const trafficRiders = useMemo(() => {
+    if (!heroInstances) return undefined;
+    let nextInstance = 1;
+    return bikeTraffic.map(bike => {
+      if (bike.route < 0) return null;
+      const part = heroInstances[nextInstance];
+      const outfit = TRAFFIC_RIDER_OUTFITS[(nextInstance - 1) % TRAFFIC_RIDER_OUTFITS.length];
+      nextInstance += 1;
+      return {...part, outfit, actor: actor(part.instance, nameComponentManager)};
+    });
+  }, [heroInstances, nameComponentManager]);
   const {shirt, pants, accessories} = OUTFITS[props.equippedOutfit ?? 'original'];
   useWorkletEffect(() => {
     'worklet';
-    if (!heroAsset) return;
-    const body = heroAsset.getFirstEntityByName('BaseHuman');
+    if (!player) return;
+    const body = player.body;
     if (body) {
       // Keep these primitive slots in sync with the character rigging script.
       renderableManager.getMaterialInstanceAt(body, 1).setFloat4Parameter('baseColorFactor', shirt);
       renderableManager.getMaterialInstanceAt(body, 2).setFloat4Parameter('baseColorFactor', pants);
     }
-    for (const name of ['Sunglasses', 'Gold curb chain']) {
-      const entity = heroAsset.getFirstEntityByName(name);
+    for (const entity of player.accessories) {
       if (entity) {
         if (accessories) scene.addEntity(entity);
         else scene.removeEntity(entity);
       }
+    }
+  });
+  useWorkletEffect(() => {
+    'worklet';
+    if (!trafficRiders) return;
+    for (const rider of trafficRiders) {
+      if (!rider) continue;
+      if (rider.body) {
+        renderableManager.getMaterialInstanceAt(rider.body, 1).setFloat4Parameter('baseColorFactor', rider.outfit.shirt);
+        renderableManager.getMaterialInstanceAt(rider.body, 2).setFloat4Parameter('baseColorFactor', rider.outfit.pants);
+      }
+      for (const entity of rider.accessories) if (entity) scene.removeEntity(entity);
+      if (rider.actor.ride >= 0) animate(rider.actor, rider.actor.ride, 0);
     }
   });
   const carEntity = car.state === 'loaded' ? car.rootEntity : undefined;
@@ -514,32 +571,36 @@ function SceneContent(props: SceneProps) {
     return {apex, touring, pickup, traffic: traffic.filter((rig): rig is NonNullable<typeof rig> => rig !== null)};
   }, [fleetAsset, transformManager]);
   const vehicleEntities = useMemo(() => {
-    if (!bikeParts || !carEntity || !fleetRigs || !boatEntity || !helicopterEntity) return undefined;
+    if (!bikeParts || !carEntity || !fleetRigs || !boatEntity || !helicopterEntity || !passengerJet || !taildragger) return undefined;
     const bikeEntities = Object.fromEntries(bikeParts.map(part => [part.id, part.body!])) as Record<BikeId, Entity>;
     return {...bikeEntities, ferrari: carEntity, touring: fleetRigs.touring.entity,
-      pickup: fleetRigs.pickup.entity, apex: fleetRigs.apex.entity, boat: boatEntity, helicopter: helicopterEntity};
-  }, [bikeParts, boatEntity, carEntity, fleetRigs, helicopterEntity]);
+      pickup: fleetRigs.pickup.entity, apex: fleetRigs.apex.entity, boat: boatEntity, helicopter: helicopterEntity, passengerJet, taildragger};
+  }, [bikeParts, boatEntity, carEntity, fleetRigs, helicopterEntity, passengerJet, taildragger]);
+  const trafficBikeBodies = useMemo(() => {
+    if (!bikeAsset) return undefined;
+    const bodies = bikeTraffic.map(({model}) => bikeAsset.getFirstEntityByName(model));
+    return bodies.every((body): body is Entity => body != null) ? bodies : undefined;
+  }, [bikeAsset]);
   const trafficEntities = useMemo(() => {
-    if (!fleetRigs || !helicopterParts || !bikeAsset) return undefined;
-    const parkedBikes = PUBLIC_BIKES.map(bike => bikeAsset.getFirstEntityByName('public_' + bike.vehicle));
-    if (parkedBikes.some(entity => !entity)) return undefined;
-    return [...fleetRigs.traffic.map(rig => rig.entity), helicopterParts.trainer, ...parkedBikes as Entity[]];
-  }, [bikeAsset, fleetRigs, helicopterParts]);
+    if (!fleetRigs || !helicopterParts || !trafficBikeBodies || !passengerJet || !taildragger) return undefined;
+    return [...fleetRigs.traffic.map(rig => rig.entity), helicopterParts.trainer, ...trafficBikeBodies,
+      passengerJet, taildragger];
+  }, [fleetRigs, helicopterParts, trafficBikeBodies, passengerJet, taildragger]);
   const assetsLoaded = [bikeAsset, cityAsset, expansionAsset, stuntAsset, carAsset, ...crowdAssets, heroAsset, markerEntity,
     fleetAsset, flameAsset, gunEntity, traceEntity, flashEntity, rippleEntity, ringEntity,
-    boatEntity, helicopterAsset, rotorAsset].filter(Boolean).length;
+    boatEntity, helicopterAsset, rotorAsset, districtAsset, skyAsset, passengerJet, taildragger].filter(Boolean).length;
   const {onAssetsLoaded} = props;
   useEffect(() => onAssetsLoaded(assetsLoaded), [assetsLoaded, onAssetsLoaded]);
   const characterSet = useMemo(() => {
-    if (!heroAsset || crowdAssets.some(asset => !asset)) return undefined;
+    if (!player || crowdAssets.some(asset => !asset)) return undefined;
     const models = crowdAssets.map(asset => asset!.getAssetInstances().map(item => actor(item, nameComponentManager)));
-    const hero = actor(heroAsset.getAssetInstances()[0], nameComponentManager);
+    const hero = actor(player.instance, nameComponentManager);
     const people: Actor[] = [];
     for (let copy = 0; copy < CROWD_COPIES; copy += 1) {
       for (const model of models) people.push(model[copy]);
     }
-    return {hero, people, hand: heroAsset.getFirstEntityByName('Palm.R')};
-  }, [crowdAssets, heroAsset, nameComponentManager]);
+    return {hero, people, hand: player.hand};
+  }, [crowdAssets, player, nameComponentManager]);
   const wheels = useMemo(() => {
     if (!carAsset) return [];
     return ['fl', 'fr', 'rl', 'rr'].flatMap((suffix, index) => {
@@ -586,8 +647,8 @@ function SceneContent(props: SceneProps) {
 
   const renderFrame = useCallback(({timeSinceLastFrame}: FrameInfo) => {
     'worklet';
-    if (!cityAsset || !expansionAsset || !stuntAsset || !characterSet || !vehicleEntities || !fleetRigs || !flames || !markerEntity ||
-      !trafficEntities || !helicopterParts || !traceEntity || !flashEntity ||
+    if (!cityAsset || !expansionAsset || !stuntAsset || !districtAsset || !skyDay || !skyNight || !characterSet || !vehicleEntities || !fleetRigs || !flames || !markerEntity ||
+      !trafficEntities || !trafficRiders || !helicopterParts || !traceEntity || !flashEntity ||
       !rippleEntity || !gunEntity || !ringEntity) {
       return;
     }
@@ -651,11 +712,11 @@ function SceneContent(props: SceneProps) {
     const switching = interaction.value !== previous.interaction;
     const restarting = command.serial !== previous.serial;
     const dispatching = request.serial !== previous.dispatchSerial;
-    const trainerDistance = world.trafficSeat === PUBLIC_HELICOPTER_INDEX && world.walking
+    const publicVehicleDistance = world.trafficSeat >= PUBLIC_HELICOPTER_INDEX && world.walking
       ? Math.hypot(world.heroX - world.carX, world.heroZ - world.carZ) : 0;
-    const trainerReleased = trainerDistance > 48 ||
-      trainerDistance > 18 && Math.hypot(world.heroX - PUBLIC_HELIPAD.x, world.heroZ - PUBLIC_HELIPAD.z) < 11;
-    if (trainerReleased) restorePersonalVehicle(world, traffic);
+    const publicVehicleReleased = publicVehicleDistance > 60 || world.trafficSeat === PUBLIC_HELICOPTER_INDEX &&
+      (publicVehicleDistance > 48 || publicVehicleDistance > 18 && Math.hypot(world.heroX - PUBLIC_HELIPAD.x, world.heroZ - PUBLIC_HELIPAD.z) < 11);
+    if (publicVehicleReleased) restorePersonalVehicle(world, traffic);
     if (previous.health === 0) {
       world.heroX = city.spawn.x;
       world.heroZ = city.spawn.z;
@@ -689,6 +750,7 @@ function SceneContent(props: SceneProps) {
         if (command.resume && saved && (!CAMPAIGN[command.id].loaner || saved.walking || saved.vehicle === world.vehicle))
           restoreLocation(world, saved, props.allowSavedVehicle || !!world.loanerReturn);
       } else if (!command.id) {
+        if (world.loanerReturn && isPlane(world.vehicle)) restorePersonalVehicle(world, traffic);
         endCampaign(world, command.harborStage);
       }
     } else if (switching) {
@@ -703,7 +765,7 @@ function SceneContent(props: SceneProps) {
       previous.nitroRequest = boostRequest;
       if (!switching && !restarting && !dispatching) startNitro(world);
     }
-    if (restarting || switching || dispatching || trainerReleased) {
+    if (restarting || switching || dispatching || publicVehicleReleased) {
       previous.carPlaced = false;
       previous.interaction = interaction.value;
       previous.hudTime = 0.1;
@@ -821,7 +883,18 @@ function SceneContent(props: SceneProps) {
       previous.altitude = world.altitude;
       previous.roadY = world.roadY + world.roadSuspension;
       previous.roadPitch = world.roadPitch;
+      const roadRecoveries = world.roadRecoveries;
       stepWorld(world, input.x, input.y, gas, reverse, orbitAngle, level, continuousRun, steeringInput, world.walking ? previous.jumpHoldTime > 0.22 : lifting, traffic, descend.value > 0, people);
+      if (roadRecoveries !== world.roadRecoveries) {
+        previous.carX = world.carX;
+        previous.carZ = world.carZ;
+        previous.carYaw = world.carYaw;
+        previous.roadY = world.roadY;
+        previous.roadPitch = world.roadPitch;
+        previous.frameTime = 0;
+        previous.hudTime = 0.1;
+        break;
+      }
       if (previous.punchTime > 0 && equippedWeapon.value === 'fists' && world.walking) world.heroYaw = previous.punchYaw;
       previous.frameTime -= SIMULATION_STEP;
     }
@@ -834,19 +907,26 @@ function SceneContent(props: SceneProps) {
     const carYaw = interpolateAngle(previous.carYaw, world.carYaw, alpha);
     const hero = characterSet.hero;
     const heroFloor = groundHeight(heroX, heroZ) + world.lift;
-    const flying = world.walking && !world.swimming && world.lift > 0.45 && previous.jumpHoldTime > 0.22;
+    const districtInterior = world.walking && world.lift < districtMall.floors * districtMall.floorHeight && insideDistrictMall(heroX, heroZ);
+    const flying = world.walking && !districtInterior && !world.swimming && world.lift > 0.45 && previous.jumpHoldTime > 0.22;
     const vehicleMode = VEHICLES[world.vehicle].mode;
+    const plane = isPlane(world.vehicle);
     const altitude = previous.altitude + (world.altitude - previous.altitude) * alpha;
     const carFloor = vehicleMode === 'boat' ? city.water.surface + 0.13 + Math.sin(previous.time * 3.4) * 0.05 :
       vehicleMode === 'air' ? Math.max(0.18, groundHeight(carX, carZ)) + altitude :
         previous.roadY + (world.roadY + world.roadSuspension - previous.roadY) * alpha;
-    const terrainPitch = vehicleMode === 'road' ? previous.roadPitch + (world.roadPitch - previous.roadPitch) * alpha : 0;
+    const terrainPitch = vehicleMode === 'road' || plane ? previous.roadPitch + (world.roadPitch - previous.roadPitch) * alpha : 0;
     const focusX = world.walking ? heroX : carX;
     const focusZ = world.walking ? heroZ : carZ;
     const insideMall = world.walking && world.lift < 4 && isInsideGalleria(world.heroX, world.heroZ);
-    const drawnWeapon = world.walking && !world.swimming && !insideMall && !flying ? weapon : 'fists';
+    const indoors = insideMall || districtInterior;
+    const drawnWeapon = world.walking && !world.swimming && !indoors && !flying ? weapon : 'fists';
     const bodyYaw = drawnWeapon === 'gun' ? world.walkingYaw + orbitAngle : heroYaw;
-    const roll = !world.walking && isBike(world.vehicle) ? bikeTelemetry(world.vehicle, world.speed, world.steering).lean : !world.walking && vehicleMode === 'road' ? world.steering * Math.min(0.045, Math.abs(world.speed) * 0.002) : 0;
+    const roll = !world.walking && isBike(world.vehicle) ? bikeTelemetry(world.vehicle, world.speed, world.steering).lean :
+      !world.walking && plane && world.altitude > 0.35 ? world.steering * 0.35 :
+      !world.walking && vehicleMode === 'road' ? world.steering * Math.min(0.045, Math.abs(world.speed) * 0.002) : 0;
+    const ridingBike = !world.walking && isBike(world.vehicle) ? world.vehicle : '';
+    const seatedHero = Boolean(ridingBike) && hero.ride >= 0;
     const upperFloor = insideMall && galleriaHeight(world.heroX, world.heroZ) > 1.45;
     const sprintBlend = Math.max(0, Math.min(1, (world.heroPace - 2.16) / 2.75));
     const turn = heroYaw - previous.lastHeroHeading;
@@ -866,14 +946,16 @@ function SceneContent(props: SceneProps) {
     try {
       if (!previous.vehicleModelsPlaced || world.vehicle !== previous.visibleCar) {
         for (const [id, entity] of Object.entries(vehicleEntities)) {
-          if (id !== world.vehicle) transformManager.setEntityPosition(entity, [0, -120, 0], false);
+          if (id !== world.vehicle && !isPlane(id)) transformManager.setEntityPosition(entity, [0, -120, 0], false);
         }
         previous.vehicleModelsPlaced = true;
         previous.visibleCar = world.vehicle;
         previous.carPlaced = false;
       }
-      if (world.walking || previous.renderedWalking) {
-        if (world.swimming) {
+      if (world.walking || seatedHero || previous.renderedWalking) {
+        if (seatedHero) {
+          setTiltedPose(transformManager, previous.position, hero.entity, carX, carFloor + 0.022, carZ, carYaw, terrainPitch, roll);
+        } else if (world.swimming) {
           setTiltedPose(transformManager, previous.position, hero.entity, heroX, heroFloor + 0.46 + Math.sin(previous.time * 4) * 0.07,
             heroZ, heroYaw, 0.86);
         } else if (flying) {
@@ -884,7 +966,7 @@ function SceneContent(props: SceneProps) {
           setPose(transformManager, previous.position, hero.entity, heroX, world.walking ? heroFloor : -12, heroZ, bodyYaw);
         }
       }
-      previous.renderedWalking = world.walking;
+      previous.renderedWalking = world.walking || seatedHero;
       if (capeAsset && capeEntity) {
         if (flying) {
           transformManager.setTransform(capeEntity, transformManager.getTransform(hero.entity));
@@ -894,13 +976,13 @@ function SceneContent(props: SceneProps) {
         }
         previous.capeVisible = flying;
       }
-      const ridingBike = !world.walking && isBike(world.vehicle) ? world.vehicle : '';
       if (bikeParts) {
-        if (previous.visibleBikeRider !== ridingBike) {
-          for (const part of bikeParts) if (part.id !== ridingBike) transformManager.setEntityPosition(part.rider!, [0, -120, 0], false);
-          previous.visibleBikeRider = ridingBike;
+        const fallback = seatedHero ? '' : ridingBike;
+        if (previous.visibleBikeRider !== fallback) {
+          for (const part of bikeParts) if (part.id !== fallback) transformManager.setEntityPosition(part.rider!, [0, -120, 0], false);
+          previous.visibleBikeRider = fallback;
         }
-        const rider = bikeParts.find(part => part.id === ridingBike);
+        const rider = bikeParts.find(part => part.id === fallback);
         if (rider) setTiltedPose(transformManager, previous.position, rider.rider!, carX, carFloor, carZ, carYaw, terrainPitch, roll);
       }
       if (!previous.carPlaced || previous.renderedCarX !== carX || previous.renderedCarZ !== carZ ||
@@ -933,9 +1015,10 @@ function SceneContent(props: SceneProps) {
         }
       }
       const ports = !world.walking && world.boosting && vehicleMode === 'road'
-        ? world.trafficSeat >= 0 ? supercars[world.trafficSeat] :
+        ? isBike(world.vehicle) ? {exhausts: [0.23], exhaustY: 0.43, length: BIKES[world.vehicle].length} :
+          world.trafficSeat >= 0 ? supercars[world.trafficSeat] :
           world.vehicle === 'apex' || world.vehicle === 'touring' || world.vehicle === 'pickup' ? FLEET_EXHAUST[world.vehicle] :
-            world.vehicle === 'ferrari' || world.vehicle === 'scooter' ? OTHER_EXHAUST[world.vehicle] : undefined
+            world.vehicle === 'ferrari' ? FERRARI_EXHAUST : undefined
         : undefined;
       const flameCount = ports ? ports.exhausts.length : 0;
       if (ports && flameCount) {
@@ -961,14 +1044,14 @@ function SceneContent(props: SceneProps) {
         previous.flameCount = flameCount;
       }
       const backup = world.trafficReturn;
-      if (switching || restarting || dispatching || trainerReleased) {
+      if (switching || restarting || dispatching || publicVehicleReleased) {
         const priorBackup = previous.parkedBackup;
         if (priorBackup && priorBackup.vehicle !== world.vehicle) {
           transformManager.setEntityPosition(vehicleEntities[priorBackup.vehicle], [0, -120, 0], false);
         }
         if (backup) {
           const seatModel = vehicleEntities[world.vehicle];
-          if (world.vehicle !== backup.vehicle) transformManager.setEntityPosition(seatModel, [0, -120, 0], false);
+          if (world.vehicle !== backup.vehicle && !plane) transformManager.setEntityPosition(seatModel, [0, -120, 0], false);
           const ground = groundHeight(backup.x, backup.z);
           const height = VEHICLES[backup.vehicle].mode === 'boat' ? city.water.surface + 0.13 :
             backup.vehicle === 'helicopter' ? Math.max(0.18, ground) + (backup.altitude ?? 0) : ground;
@@ -1000,7 +1083,10 @@ function SceneContent(props: SceneProps) {
       for (let index = 0; index < trafficEntities.length; index += 1) {
         const entity = trafficEntities[index];
         const movingCar = traffic[index];
+        const rider = index >= FIRST_PUBLIC_BIKE_INDEX && index < FIRST_PUBLIC_PLANE_INDEX
+          ? trafficRiders[index - FIRST_PUBLIC_BIKE_INDEX]?.actor.entity : undefined;
         if (movingCar.state === 'claimed') {
+          if (rider && !Number.isNaN(previous.trafficRenderX[index])) transformManager.setEntityPosition(rider, [0, -120, 0], false);
           previous.trafficRenderX[index] = NaN;
           continue;
         }
@@ -1011,13 +1097,20 @@ function SceneContent(props: SceneProps) {
           const z = movingCar.z + Math.cos(movingCar.yaw) * advance;
           const trainer = index === PUBLIC_HELICOPTER_INDEX;
           const height = movingCar.altitude ?? 0;
+          const lean = rider && movingCar.state === 'moving' ? movingCar.lean ?? 0 : 0;
           const changed = !previous.trafficVisible[index] || previous.trafficRenderX[index] !== x ||
             previous.trafficRenderZ[index] !== z || previous.trafficRenderYaw[index] !== movingCar.yaw ||
+            (rider && previous.trafficRenderLean[index] !== lean) ||
             trainer && previous.trainerAltitude !== height;
           const ground = changed || trainer ? groundHeight(x, z) : 0;
-          const floor = trainer ? Math.max(0.18, ground) + height : ground;
+          const floor = trainer || index >= FIRST_PUBLIC_PLANE_INDEX ? Math.max(0.18, ground) + height : ground;
           if (changed) {
-            setPose(transformManager, previous.position, entity, x, floor, z, movingCar.yaw);
+            if (rider) {
+              setTiltedPose(transformManager, previous.position, entity, x, floor + 0.022, z, movingCar.yaw, 0, lean);
+              setTiltedPose(transformManager, previous.position, rider, x, movingCar.state === 'moving' ? floor + 0.022 : -120,
+                z, movingCar.yaw, 0, lean);
+              previous.trafficRenderLean[index] = lean;
+            } else setPose(transformManager, previous.position, entity, x, floor, z, movingCar.yaw);
             previous.trafficRenderX[index] = x;
             previous.trafficRenderZ[index] = z;
             previous.trafficRenderYaw[index] = movingCar.yaw;
@@ -1035,6 +1128,7 @@ function SceneContent(props: SceneProps) {
           }
         } else if (previous.trafficVisible[index]) {
           transformManager.setEntityPosition(entity, [0, -12, 0], false);
+          if (rider) transformManager.setEntityPosition(rider, [0, -120, 0], false);
           if (index === PUBLIC_HELICOPTER_INDEX) transformManager.setEntityPosition(helicopterParts.trainerRotor, [0, -120, 0], false);
         }
         previous.trafficVisible[index] = nearby;
@@ -1073,7 +1167,7 @@ function SceneContent(props: SceneProps) {
       previous.marker = marker;
     }
     previous.scanIn -= dt;
-    if (previous.scanIn <= 0 || restarting || switching || dispatching || trainerReleased) {
+    if (previous.scanIn <= 0 || restarting || switching || dispatching || publicVehicleReleased) {
       previous.scanIn = 0.13;
       previous.door = vehicleAtDoor(world, traffic);
       let nearest: MissionId | null = null;
@@ -1096,7 +1190,13 @@ function SceneContent(props: SceneProps) {
       }
     }
 
-    if (world.walking) {
+    if (seatedHero) {
+      if (previous.heroClip !== hero.ride) {
+        animate(hero, hero.ride, 0);
+        previous.heroClip = hero.ride;
+        previous.heroClipTime = 0;
+      }
+    } else if (world.walking) {
       const moving = world.heroPace > 0.10;
       const jumping = !flying && !world.swimming && world.lift > 0 && world.verticalSpeed !== 0 && hero.jump >= 0;
       const strikeClip = (previous.leftPunch ? hero.jab : hero.cross) >= 0 ? (previous.leftPunch ? hero.jab : hero.cross) : hero.punch;
@@ -1178,7 +1278,7 @@ function SceneContent(props: SceneProps) {
         const pose = people[index];
         const distant = Math.abs(pose.x - focusX) > 62 || Math.abs(pose.z - focusZ) > 62;
         if (distant && !previous.peopleVisible[index] && previous.peopleTick % backgroundStride !== index % backgroundStride) continue;
-        const onFoot = world.walking && !world.swimming && !insideMall;
+        const onFoot = world.walking && !world.swimming && !indoors;
         const mayCounter = onFoot && world.lift < 0.38 && counterSlots > 0;
         const elapsed = Math.min(0.5, previous.time - previous.peopleUpdatedAt[index]);
         previous.peopleUpdatedAt[index] = previous.time;
@@ -1247,14 +1347,14 @@ function SceneContent(props: SceneProps) {
     const lockStarted = !freeLook && !previous.cameraLocked;
     previous.cameraLocked = !freeLook;
     previous.cameraYaw = lockStarted ? followYaw : interpolateAngle(previous.cameraYaw, followYaw, 1 - Math.exp(-8 * dt));
-    const targetPitch = freeLook ? insideMall ? Math.max(-0.47, Math.min(0.50, pitch.value)) : pitch.value : 0;
+    const targetPitch = freeLook ? indoors ? Math.max(-0.47, Math.min(0.50, pitch.value)) : pitch.value : 0;
     previous.cameraPitch = lockStarted ? 0 : previous.cameraPitch + (targetPitch - previous.cameraPitch) * (1 - Math.exp(-12 * dt));
     const backX = -Math.sin(previous.cameraYaw);
     const backZ = -Math.cos(previous.cameraYaw);
     const grounded = world.swimming ? city.water.surface : world.walking ? heroFloor : carFloor;
     const armed = drawnWeapon !== 'fists';
-    const radius = world.walking ? (insideMall ? 3.35 : flying ? 6.6 : armed ? 4.05 : 5.2) + sprintBlend * 0.55 :
-      7.2 + Math.min(2.4, Math.abs(world.speed) * 0.041);
+    const radius = world.walking ? (indoors ? 3.35 : flying ? 6.6 : armed ? 4.05 : 5.2) + sprintBlend * 0.55 :
+      plane ? (world.vehicle === 'passengerJet' ? 29 : 14) : 7.2 + Math.min(2.4, Math.abs(world.speed) * 0.041);
     const neutralElevation = armed ? 0.19 : world.walking ? 0.37 : 0.43;
     const elevation = Math.max(-0.11, Math.min(1.31, neutralElevation - previous.cameraPitch));
     const distance = radius * Math.cos(elevation);
@@ -1272,7 +1372,8 @@ function SceneContent(props: SceneProps) {
     const shoulder = armed ? 0.53 * clearance : 0;
     const cameraX = focusX + backX * distance * clearance + backZ * shoulder;
     const unclampedCameraY = aimHeight + height * clearance;
-    const cameraY = insideMall ? Math.min(6.38, unclampedCameraY) : unclampedCameraY;
+    const cameraY = districtInterior ? Math.min((world.mallLevel + 1) * districtMall.floorHeight - 0.4, unclampedCameraY) :
+      insideMall ? Math.min(6.38, unclampedCameraY) : unclampedCameraY;
     const cameraZ = focusZ + backZ * distance * clearance - backX * shoulder;
     previous.cameraX += (cameraX - previous.cameraX) * blend;
     previous.cameraY += (cameraY - previous.cameraY) * blend;
@@ -1286,6 +1387,18 @@ function SceneContent(props: SceneProps) {
     previous.cameraTarget[1] = aimHeight + lookUp;
     previous.cameraTarget[2] = focusZ - backZ * lookAhead;
     camera.lookAt(previous.cameraEye, previous.cameraTarget, VERTICAL);
+    const activeSky = dayPhase === 2 ? skyNight : skyDay;
+    transformManager.setEntityPosition(activeSky, previous.cameraEye, false);
+    transformManager.setEntityPosition(dayPhase === 2 ? skyDay : skyNight, [0, -1500, 0], false);
+    if (escalatorBelts && Math.abs(focusX - districtMall.escalators.upX) < 115 && Math.abs(focusZ - 53) < 95) {
+      const run = (districtMall.escalators.south - districtMall.escalators.north) / 30;
+      const rise = districtMall.floorHeight / 30;
+      const fraction = (previous.time * 3.65 / run) % 1;
+      for (const belt of escalatorBelts) {
+        if (belt.up) transformManager.setEntityPosition(belt.up, [0, fraction * rise, fraction * run], false);
+        if (belt.down) transformManager.setEntityPosition(belt.down, [0, (1 - fraction) * rise, (1 - fraction) * run], false);
+      }
+    }
 
     for (let slot = 0; slot < characterSet.people.length; slot += 1) {
       const index = previous.peopleSlots[slot];
@@ -1324,8 +1437,10 @@ function SceneContent(props: SceneProps) {
     const parkedVehicle = previous.door === -3 ? world.trafficReturn : null;
     const vehicleLabel = nearbyTraffic?.name ?? (drivenCar && previous.door !== -3 ? drivenCar.name :
       VEHICLES[parkedVehicle?.vehicle ?? world.vehicle].name);
+    const bikePickup = world.walking && canInteract && isBike(nearbyTraffic?.vehicle ?? parkedVehicle?.vehicle ?? world.vehicle)
+      ? nearbyTraffic?.state === 'moving' ? 'take' : 'ride' : null;
     const availableHarborAction = harborAction(world);
-    if (previous.hudTime >= 0.18 || switching || restarting || dispatching || trainerReleased || world.checkpoint !== lastCheckpoint || world.mission !== lastMission
+    if (previous.hudTime >= 0.18 || switching || restarting || dispatching || publicVehicleReleased || world.checkpoint !== lastCheckpoint || world.mission !== lastMission
       || wasHurt !== (previous.hurtTime > 0)
       || world.walking !== wasWalking || world.exitRequested !== wasExiting
       || hadPace !== (world.heroPace > 0.10) || oldDoor !== previous.door || wasBoosting !== world.boosting
@@ -1335,6 +1450,8 @@ function SceneContent(props: SceneProps) {
       publish({
         walking: world.walking,
         canInteract,
+        bikePickup,
+        districtMallLevel: districtInterior ? world.mallLevel : null,
         vehicleLabel,
         exitRequested: world.exitRequested,
         exitBlocked: world.exitBlocked,
@@ -1374,6 +1491,7 @@ function SceneContent(props: SceneProps) {
         health: Math.ceil(previous.health),
         hurt: previous.hurtTime > 0,
         recovered: previous.recovered,
+        roadRecoveries: world.roadRecoveries,
         activity: galleriaActivity(world),
         harborStage: world.harborStage,
         harborAction: availableHarborAction,
@@ -1381,7 +1499,7 @@ function SceneContent(props: SceneProps) {
         upperFloor,
       });
     }
-  }, [bikeParts, cityAsset, expansionAsset, stuntAsset, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
+  }, [bikeParts, cityAsset, expansionAsset, stuntAsset, districtAsset, escalatorBelts, dayPhase, skyDay, skyNight, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, trafficRiders, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
     props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, performanceMode, resetFrame,
     jobCommand, vehicleCommand, availableJobs, interaction, stick, orbit, pitch, autoRun, throttle, brake, steerLeft, steerRight,
     climb, nitroRequest, descend, trigger, engineLevel, transformManager, publish]);

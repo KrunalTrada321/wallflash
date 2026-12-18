@@ -1,0 +1,21 @@
+{
+  "bounds": {"west": -930, "east": -558, "north": -226, "south": 204},
+  "airport": {"west": -906, "east": -740, "north": -209, "south": 169},
+  "runways": [
+    {"x": -807, "north": -197, "south": 155, "width": 24},
+    {"x": -863, "north": -165, "south": 123, "width": 16}
+  ],
+  "planes": [
+    {"vehicle": "passengerJet", "x": -807, "z": -168, "yaw": 0, "length": 20, "takeoff": 32},
+    {"vehicle": "taildragger", "x": -863, "z": -141, "yaw": 0, "length": 7, "takeoff": 20}
+  ],
+  "mall": {
+    "west": -681, "east": -605, "north": 18, "south": 92,
+    "doorNorth": 46, "doorSouth": 60, "floorHeight": 5.4, "floors": 4,
+    "escalators": {"upX": -649, "downX": -642, "north": 35, "south": 64, "halfWidth": 1.25},
+    "boutique": {"x": -620, "z": 29, "level": 0},
+    "food": {"x": -621, "z": 73, "level": 1},
+    "arcade": {"x": -622, "z": 71, "level": 2},
+    "lounge": {"x": -620, "z": 73, "level": 3}
+  }
+}

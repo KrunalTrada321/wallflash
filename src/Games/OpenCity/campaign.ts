@@ -3,11 +3,13 @@ import ownedCars from './ownedCars.json';
 import highlands from './highlands.json';
 import expansion from './expansion.json';
 import {BIKES, isBike, type BikeId} from './bikes';
+import {isPlane, type PlaneId} from './airportDistrict';
 
 export type Point = {x: number; z: number};
 export type Parking = Point & {yaw: number};
 export type VehicleMode = 'road' | 'boat' | 'air';
-export type VehicleId = BikeId | 'ferrari' | 'scooter' | 'touring' | 'pickup' | 'apex' | 'boat' | 'helicopter';
+export type VehicleId = BikeId | PlaneId | 'ferrari' | 'touring' | 'pickup' | 'apex' | 'boat' | 'helicopter';
+export type CatalogVehicleId = Exclude<VehicleId, PlaneId>;
 export type MissionId = 'handoff' | 'checkpoint' | 'ferry' | 'market' | 'switchback' | 'service' |
   'glass' | 'rough-water' | 'festival' | 'rooftop' | 'lighthouse' | 'coastal-circuit' | 'highland-run';
 
@@ -20,10 +22,7 @@ export const DEPOT = {x: -72, z: 63};
 
 export const VEHICLES: Record<VehicleId, {name: string; mode: VehicleMode; price: number; speed: number; unlock?: MissionId}> = {
   ferrari: {name: 'Ferrari', mode: 'road', price: 0, speed: 42},
-  scooter: {...BIKES.scooter, mode: 'road'},
   superbike: {...BIKES.superbike, mode: 'road'},
-  naked: {...BIKES.naked, mode: 'road'},
-  cruiser: {...BIKES.cruiser, mode: 'road'},
   apexBike: {...BIKES.apexBike, mode: 'road'},
   cometBike: {...BIKES.cometBike, mode: 'road'},
   touring: {name: ownedCars.touring.name, mode: 'road', price: 700, speed: 36, unlock: 'ferry'},
@@ -31,15 +30,19 @@ export const VEHICLES: Record<VehicleId, {name: string; mode: VehicleMode; price
   apex: {name: ownedCars.apex.name, mode: 'road', price: 1850, speed: 48, unlock: 'switchback'},
   boat: {name: 'Harbor Speedboat', mode: 'boat', price: 1500, speed: 24, unlock: 'rough-water'},
   helicopter: {name: 'Harbor Helicopter', mode: 'air', price: 3200, speed: 31, unlock: 'rooftop'},
+  taildragger: {name: 'Taildragger', mode: 'air', price: 0, speed: 53},
+  passengerJet: {name: 'Passenger Jet', mode: 'air', price: 0, speed: 78},
 };
 export function vehicleLength(id: VehicleId) {
   'worklet';
   if (id === 'touring' || id === 'pickup' || id === 'apex') return ownedCars[id].length;
   if (isBike(id)) return BIKES[id].length;
+  if (id === 'taildragger') return 7;
+  if (id === 'passengerJet') return 20;
   return 4.56;
 }
 
-export const VEHICLE_IDS = Object.keys(VEHICLES) as VehicleId[];
+export const VEHICLE_IDS = (Object.keys(VEHICLES) as VehicleId[]).filter((id): id is CatalogVehicleId => !isPlane(id));
 
 export type Objective = Point & {label: string; mode: 'foot' | VehicleMode; kind: 'interact' | 'gate' | 'stop'};
 export type Mission = {
@@ -80,7 +83,7 @@ export const CAMPAIGN: Record<MissionId, Mission> = {
     objectives: [{x: 106, z: -43, label: 'Pass the channel marker', mode: 'boat', kind: 'gate'},
       {...WATER_DOCKS[1], label: 'Stop at the island dock', mode: 'boat', kind: 'stop'}]},
   festival: {name: 'Festival Line', icon: 'musical-notes-outline', district: 'Marina Row', start: {x: -48, z: 66},
-    after: 'market', reward: 590, seconds: 85, loaner: 'scooter', launch: {x: -48, z: 57, yaw: Math.PI / 2},
+    after: 'market', reward: 590, seconds: 85, loaner: 'superbike', launch: {x: -48, z: 57, yaw: Math.PI / 2},
     objectives: [road(-6, 55, 'Collect the lights', 'stop'), road(63, 55, 'Deliver to the promenade', 'stop'),
       road(64, 110, 'Stop at the wharf stage', 'stop')]},
   rooftop: {name: 'Rooftop Relief', icon: 'airplane-outline', district: 'Harbor helipad', start: {x: 77, z: 98},

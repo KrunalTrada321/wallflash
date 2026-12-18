@@ -14,7 +14,7 @@ export const LANDMARKS: readonly Waypoint[] = [
   {x: 76, z: 55, id: 'promenade', name: 'Harbor Promenade', icon: 'water-outline'},
   {x: 28, z: 24, id: 'park', name: 'Harbor Park', icon: 'leaf-outline'},
   {x: 49, z: 412, id: 'south-beach', name: 'South Beach', icon: 'sunny-outline'},
-  ...stunts.filter(stunt => stunt.kind === 'ramp').map(stunt => ({
+  ...stunts.map(stunt => ({
     id: stunt.id, name: stunt.name, x: stunt.x, z: stunt.z, icon: 'trending-up-outline',
   })),
   ...highlands.waypoints,

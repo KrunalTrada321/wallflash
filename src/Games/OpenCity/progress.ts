@@ -4,6 +4,7 @@ import expansion from './expansion.json';
 import {DELIVERY_REWARD, DELIVERY_SECONDS, HARBOR_REWARD, MAX_ENGINE_LEVEL, type HarborStage} from './simulation';
 import {CAMPAIGN, MISSION_IDS, VEHICLE_IDS, VEHICLES, type MissionId, type Parking, type VehicleId} from './campaign';
 import {OUTFIT_IDS, OUTFITS, type OutfitId} from './outfits';
+import {isPlane} from './airportDistrict';
 
 export type ActiveJob = {id: MissionId; attempt: number; checkpoint: number; remaining: number};
 type Receipt = {id: string; description: string; coins: number};
@@ -64,6 +65,7 @@ export const initialProgress: Progress = {
 export type SavedLocation = {x: number; z: number; yaw: number; walking: boolean; vehicle: VehicleId; altitude: number};
 const LOCATION_KEY = 'location';
 const PROGRESS_KEY = 'progress';
+const RETIRED_BIKE_PRICES = new Map([['scooter', 450], ['naked', 650], ['cruiser', 750]]);
 let storage: MMKV | undefined;
 
 function getStorage() {
@@ -90,6 +92,8 @@ export function decodeProgress(raw: string | undefined, graphics: Progress['grap
     if (saved.completed === undefined && saved.harborStage === 'complete') completed.push('handoff');
     if (saved.completed === undefined && unsignedInteger(saved.deliveries) > 0) completed.push('checkpoint');
     const owned = VEHICLE_IDS.filter(id => id === 'ferrari' || Array.isArray(saved.owned) && saved.owned.includes(id));
+    const retiredBikeRefund = Array.isArray(saved.owned)
+      ? [...new Set(saved.owned)].reduce((total, id) => total + (RETIRED_BIKE_PRICES.get(id) ?? 0), 0) : 0;
     const ownedOutfits = OUTFIT_IDS.filter(id => id === 'original' ||
       Array.isArray(saved.ownedOutfits) && saved.ownedOutfits.includes(id));
     const active = saved.activeJob;
@@ -101,7 +105,7 @@ export function decodeProgress(raw: string | undefined, graphics: Progress['grap
     }
     return {
       version: 1,
-      cash: unsignedInteger(saved.cash),
+      cash: Math.min(Number.MAX_SAFE_INTEGER, unsignedInteger(saved.cash) + retiredBikeRefund),
       arcadeBest: unsignedInteger(saved.arcadeBest),
       deliveries: unsignedInteger(saved.deliveries),
       engineLevel: Math.min(MAX_ENGINE_LEVEL, unsignedInteger(saved.engineLevel)),
@@ -127,7 +131,7 @@ export function decodeProgress(raw: string | undefined, graphics: Progress['grap
         active.checkpoint >= 0 && (active.id === 'handoff' || active.checkpoint < CAMPAIGN[active.id].objectives.length) &&
         Number.isInteger(active.checkpoint) && Number.isFinite(active.remaining)
         ? {...active, remaining: Math.max(0, Math.min(CAMPAIGN[active.id].seconds, active.remaining))} : null,
-      pickup: pickup && owned.includes(pickup.vehicle) &&
+      pickup: pickup && !isPlane(pickup.vehicle) && owned.includes(pickup.vehicle) &&
         [pickup.x, pickup.z, pickup.yaw].every(Number.isFinite) &&
         pickup.x >= expansion.westLimit && pickup.x <= expansion.eastLimit &&
         pickup.z >= city.bounds.north && pickup.z <= city.bounds.south ? pickup : null,
@@ -144,7 +148,9 @@ export function decodeLocation(raw: string | undefined): SavedLocation | null {
     if (!value || ![value.x, value.z, value.yaw, value.altitude].every(Number.isFinite) ||
       value.x < expansion.westLimit || value.x > expansion.eastLimit || value.z < city.bounds.north || value.z > city.bounds.south ||
       value.altitude < 0 || value.altitude > 65 ||
-      typeof value.walking !== 'boolean' || !VEHICLE_IDS.includes(value.vehicle)) return null;
+      typeof value.walking !== 'boolean') return null;
+    if (RETIRED_BIKE_PRICES.has(value.vehicle)) return {...value, vehicle: 'ferrari', walking: true, altitude: 0};
+    if (isPlane(value.vehicle) || !VEHICLE_IDS.includes(value.vehicle)) return null;
     return value;
   } catch { return null; }
 }
@@ -216,6 +222,7 @@ export function finishJob(progress: Progress, id: MissionId, attempt: number, ti
 }
 
 export function purchaseVehicle(progress: Progress, id: VehicleId): Progress {
+  if (isPlane(id)) return progress;
   const vehicle = VEHICLES[id];
   if (progress.owned.includes(id) || progress.cash < vehicle.price ||
     vehicle.unlock && !progress.completed.includes(vehicle.unlock)) return progress;

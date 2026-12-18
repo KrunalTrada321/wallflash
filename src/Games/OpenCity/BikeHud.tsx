@@ -1,37 +1,59 @@
-import React, {useEffect, useRef} from 'react';
+﻿import React, {useEffect, useRef} from 'react';
 import {Animated, StyleSheet, Text, View} from 'react-native';
-import {BIKES, bikeTelemetry, type BikeId} from './bikes';
+import Svg, {Circle, Line, Path, Text as SvgText} from 'react-native-svg';
 
-export function BikeHud({id, speed, steering, charge}: {id: BikeId; speed: number; steering: number; charge: number}) {
+const WIDTH = 192;
+const CENTER_X = WIDTH / 2;
+const CENTER_Y = 96;
+const MAX_SPEED = 400;
+const ticks = Array.from({length: 21}, (_, index) => {
+  const angle = Math.PI - index * Math.PI / 20;
+  const major = index % 5 === 0;
+  const point = (radius: number) => ({
+    x: CENTER_X + Math.cos(angle) * radius,
+    y: CENTER_Y - Math.sin(angle) * radius,
+  });
+  return {outer: point(87), inner: point(major ? 76 : 81), label: point(63), major, speed: index * 20};
+});
+
+export function BikeHud({speed}: {speed: number}) {
   const needle = useRef(new Animated.Value(0)).current;
-  const telemetry = bikeTelemetry(id, speed, steering);
+  const kmh = Math.round(Math.abs(speed) * 3.6);
   useEffect(() => {
-    const motion = Animated.timing(needle, {toValue: Math.min(1, Math.abs(speed) / BIKES[id].speed), duration: 180, useNativeDriver: true});
+    const motion = Animated.timing(needle, {toValue: Math.min(MAX_SPEED, kmh), duration: 150, useNativeDriver: true});
     motion.start();
     return () => motion.stop();
-  }, [id, speed, needle]);
-  return <View style={[styles.panel, {borderColor: BIKES[id].color}]} accessibilityLabel="Bike instruments">
-    <View style={styles.row}><Text style={styles.title}>{BIKES[id].name}</Text><Text style={styles.gear}>{telemetry.gear}</Text></View>
-    <View style={styles.row}>
-      <View style={styles.dial}><Animated.View style={[styles.needle, {transform: [{rotate: needle.interpolate({inputRange: [0, 1], outputRange: ['-75deg', '75deg']})}]}]} /></View>
-      <Text style={styles.speed}>{Math.round(Math.abs(speed) * 3.6)}<Text style={styles.label}> km/h</Text></Text>
+  }, [kmh, needle]);
+
+  return (
+    <View style={styles.dial} accessible accessibilityLabel={kmh + ' kilometers per hour'}>
+      <Svg width={WIDTH} height={106}>
+        <Path d="M 3 96 A 93 93 0 0 1 189 96 L 3 96 Z" fill="#12151ce8" stroke="#bfc6d2" strokeWidth={1.5} />
+        <Path d="M 163 38 A 88 88 0 0 1 184 96" stroke="#ef334b" strokeWidth={3} fill="none" />
+        {ticks.map(({outer, inner, label, major, speed: mark}) => (
+          <React.Fragment key={mark}>
+            <Line x1={outer.x} y1={outer.y} x2={inner.x} y2={inner.y}
+              stroke={mark >= 320 ? '#ff6375' : '#e8edf5'} strokeWidth={major ? 2 : 1} />
+            {major && <SvgText x={label.x} y={label.y + (mark === 0 || mark === 400 ? -8 : 4)}
+              fill="#f5f7ff" fontSize={11} fontWeight="bold" textAnchor="middle">{mark}</SvgText>}
+          </React.Fragment>
+        ))}
+        <Circle cx={CENTER_X} cy={CENTER_Y} r={5} fill="#131620" stroke="#ff4257" strokeWidth={2} />
+      </Svg>
+      <Animated.View pointerEvents="none" style={[styles.pivot, {transform: [{rotate: needle.interpolate({
+        inputRange: [0, MAX_SPEED], outputRange: ['-90deg', '90deg'],
+      })}]}]}>
+        <View style={styles.needle} />
+      </Animated.View>
+      <Text style={styles.speed}>{kmh} <Text style={styles.units}>km/h</Text></Text>
     </View>
-    <Text style={styles.label}>RPM</Text><View style={styles.track}><View style={[styles.fill, {width: `${telemetry.rpm * 100}%`, backgroundColor: BIKES[id].color}]} /></View>
-    <Text style={styles.label}>Assist charge {Math.round(charge * 100)}% · Lean {Math.round(telemetry.lean * 180 / Math.PI)}°</Text>
-    <View style={styles.track}><View style={[styles.fill, {width: `${charge * 100}%`}]} /></View>
-    <Text style={styles.hint}>Primitive placeholder · Recharge while stopped</Text>
-  </View>;
+  );
 }
 
 const styles = StyleSheet.create({
-  panel: {minWidth: 180, maxWidth: 300, backgroundColor: '#0b1826ed', borderWidth: 1, borderRadius: 14, padding: 10, gap: 5},
-  row: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8},
-  title: {color: '#ebfaff', fontSize: 12, fontWeight: '900'},
-  gear: {color: '#69f7dc', fontSize: 24, fontWeight: '900'},
-  speed: {color: '#ffffff', fontSize: 28, fontWeight: '900', fontVariant: ['tabular-nums']},
-  label: {color: '#bdd9e7', fontSize: 10}, hint: {color: '#9badbf', fontSize: 9},
-  dial: {width: 40, height: 30, borderTopWidth: 2, borderColor: '#5cf1da', borderRadius: 20, alignItems: 'center', justifyContent: 'center'},
-  needle: {height: 22, width: 2, backgroundColor: '#ffb46c'},
-  track: {height: 4, backgroundColor: '#324355', overflow: 'hidden', borderRadius: 2},
-  fill: {height: '100%', backgroundColor: '#66e9cd'},
+  dial: {width: WIDTH, alignItems: 'center'},
+  pivot: {position: 'absolute', width: 168, height: 168, left: CENTER_X - 84, top: CENTER_Y - 84, alignItems: 'center'},
+  needle: {width: 3, height: 82, borderRadius: 2, backgroundColor: '#ff304b'},
+  speed: {marginTop: -2, color: '#fff', fontWeight: '900', fontSize: 16, backgroundColor: '#12151ce8', borderRadius: 8, paddingHorizontal: 8},
+  units: {fontSize: 10, fontWeight: '700'},
 });

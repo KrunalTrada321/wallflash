@@ -3,6 +3,7 @@ import {AudioContext, decodeAudioData, type AudioBuffer, type AudioBufferSourceN
 import Base64 from 'crypto-js/enc-base64';
 import {readFileAssets} from 'react-native-fs';
 import type {VehicleMode} from './campaign';
+import {bikeTelemetry, type BikeId} from './bikes';
 import city from './waterfront.json';
 import highlands from './highlands.json';
 
@@ -32,7 +33,8 @@ const assets = {
 export type AudioCue = 'door' | 'checkpoint' | 'result' | 'horn' | 'swing' | 'punch' | 'gun' | 'splash';
 export type CueEvent = {type: AudioCue; id: number};
 
-type Sample = keyof typeof assets;
+type BundledSample = keyof typeof assets;
+type Sample = BundledSample | 'bikeEngine';
 const footsteps = ['step1', 'step2', 'step4', 'step3'] as const;
 const tileSteps = ['tile1', 'tile2'] as const;
 const sandSteps = ['sand1', 'sand2'] as const;
@@ -41,6 +43,7 @@ type Track = {source: AudioBufferSourceNode; gain: GainNode};
 type AudioState = {
   driving: boolean;
   vehicleMode: VehicleMode;
+  bike: BikeId | null;
   boosting: boolean;
   speed: number;
   pace: number;
@@ -78,7 +81,7 @@ type Mixer = {
   samples: Partial<Record<Sample, AudioBuffer>>;
   tracks: Set<Track>;
   engine: Track | null;
-  engineSample: 'engine' | 'rotor';
+  engineSample: 'engine' | 'rotor' | 'bikeEngine';
   boost: Track | null;
   cue: Track | null;
   steps: number;
@@ -114,6 +117,22 @@ function stop(mixer: Mixer, track: Track | null, stopSource = true) {
   track.gain.disconnect();
 }
 
+function createBikeEngine(context: AudioContext) {
+  const rate = 22050;
+  const buffer = context.createBuffer(1, rate, rate);
+  const samples = new Float32Array(rate);
+  for (let i = 0; i < rate; i += 1) {
+    const phase = 2 * Math.PI * i / rate;
+    // Whole cycles make the combustion pulses and exhaust harmonics loop cleanly.
+    const firing = 47 * phase + 0.26 * Math.sin(23 * phase);
+    const exhaust = 0.47 * Math.sin(firing) + 0.27 * Math.sin(2 * firing + 0.7)
+      + 0.15 * Math.sin(3 * firing + 0.2) + 0.08 * Math.sin(5 * firing);
+    samples[i] = exhaust * (0.82 + 0.18 * Math.cos(23 * phase)) + 0.045 * Math.sin(11 * firing);
+  }
+  buffer.copyToChannel(samples, 0);
+  return buffer;
+}
+
 function synchronize(mixer: Mixer, state: AudioState) {
   const stepped = state.steps !== mixer.steps;
   mixer.steps = state.steps;
@@ -125,7 +144,7 @@ function synchronize(mixer: Mixer, state: AudioState) {
     return;
   }
   if (state.driving) {
-    const sample = state.vehicleMode === 'air' ? 'rotor' : 'engine';
+    const sample = state.bike ? 'bikeEngine' : state.vehicleMode === 'air' ? 'rotor' : 'engine';
     if (sample !== mixer.engineSample) {
       stop(mixer, mixer.engine);
       mixer.engine = null;
@@ -134,9 +153,11 @@ function synchronize(mixer: Mixer, state: AudioState) {
     mixer.engine ??= play(mixer, sample, 0.2, true);
     const speed = Math.abs(state.speed);
     const gearStart = speed >= 23 ? 23 : speed >= 14 ? 14 : speed >= 7 ? 7 : 0;
-    const rpm = 0.9 + Math.min(1.55, 0.145 * (speed - gearStart) + gearStart * 0.021);
+    const rpm = state.bike ? 0.84 + 1.75 * bikeTelemetry(state.bike, speed, 0).rpm + (state.boosting ? 0.25 : 0) :
+      0.9 + Math.min(1.55, 0.145 * (speed - gearStart) + gearStart * 0.021);
     mixer.engine?.source.playbackRate.setTargetAtTime(sample === 'rotor' ? 0.97 + speed * 0.003 : rpm, mixer.context.currentTime, 0.12);
-    mixer.engine?.gain.gain.setTargetAtTime(0.20 + Math.min(speed / 85, 0.25), mixer.context.currentTime, 0.12);
+    mixer.engine?.gain.gain.setTargetAtTime(state.bike ? 0.23 + Math.min(speed / 135, 0.24) :
+      0.20 + Math.min(speed / 85, 0.25), mixer.context.currentTime, 0.12);
   } else {
     stop(mixer, mixer.engine);
     mixer.engine = null;
@@ -164,7 +185,7 @@ function playCue(mixer: Mixer, cue: AudioCue) {
   mixer.cue = play(mixer, cue === 'door' ? 'latch' : cue === 'result' ? 'checkpoint' : cue, 0.32);
 }
 
-async function decodeBundledSound(name: Sample) {
+async function decodeBundledSound(name: BundledSample) {
   const encoded = await readFileAssets(`open-city/${assets[name]}`, 'base64');
   const {words, sigBytes} = Base64.parse(encoded);
   const bytes = new Uint8Array(sigBytes);
@@ -178,14 +199,14 @@ export function useGameAudio(state: AudioState, cue: CueEvent | null) {
   const sound = useRef<Mixer | null>(null);
   const latest = useRef(state);
   const consumed = useRef(0);
-  const {driving, vehicleMode, boosting, speed, pace, steps, paused, muted, indoors, x, z} = state;
+  const {driving, vehicleMode, bike, boosting, speed, pace, steps, paused, muted, indoors, x, z} = state;
 
   useEffect(() => {
     let disposed = false;
     let context: AudioContext | undefined;
     async function load() {
       const samples: Mixer['samples'] = {};
-      await Promise.all((Object.keys(assets) as Sample[]).map(async name => {
+      await Promise.all((Object.keys(assets) as BundledSample[]).map(async name => {
         try {
           samples[name] = await decodeBundledSound(name);
         } catch (error) {
@@ -195,6 +216,7 @@ export function useGameAudio(state: AudioState, cue: CueEvent | null) {
       if (disposed) return;
       try {
         context = new AudioContext();
+        samples.bikeEngine = createBikeEngine(context);
         const mixer: Mixer = {context, samples, tracks: new Set(), engine: null, engineSample: 'engine',
           boost: null, cue: null, steps: latest.current.steps};
         sound.current = mixer;
@@ -215,9 +237,9 @@ export function useGameAudio(state: AudioState, cue: CueEvent | null) {
   }, []);
 
   useEffect(() => {
-    latest.current = {driving, vehicleMode, boosting, speed, pace, steps, paused, muted, indoors, x, z};
+    latest.current = {driving, vehicleMode, bike, boosting, speed, pace, steps, paused, muted, indoors, x, z};
     if (sound.current) synchronize(sound.current, latest.current);
-  }, [driving, vehicleMode, boosting, speed, pace, steps, paused, muted, indoors, x, z]);
+  }, [driving, vehicleMode, bike, boosting, speed, pace, steps, paused, muted, indoors, x, z]);
 
   useEffect(() => {
     if (!cue || cue.id <= consumed.current) return;

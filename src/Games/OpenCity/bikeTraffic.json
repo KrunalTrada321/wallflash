@@ -1,0 +1,8 @@
+[
+  {"id":"marina-bike-parking","name":"Marina bike parking","model":"public_marina","vehicle":"apexBike","route":-1,"distance":0,"x":-34,"z":59,"yaw":1.5707963267948966},
+  {"id":"wharf-bike-parking","name":"South Wharf bike parking","model":"public_wharf","vehicle":"cometBike","route":-1,"distance":0,"x":68,"z":113,"yaw":0},
+  {"id":"market-bike-parking","name":"West Market bike parking","model":"public_market","vehicle":"superbike","route":-1,"distance":0,"x":-124,"z":-11.5,"yaw":0},
+  {"id":"marina-rider","model":"public_rider_marina","vehicle":"superbike","route":0,"distance":66,"x":0,"z":0,"yaw":0},
+  {"id":"market-rider","model":"public_rider_market","vehicle":"cometBike","route":1,"distance":42,"x":0,"z":0,"yaw":0},
+  {"id":"north-rider","model":"public_rider_north","vehicle":"apexBike","route":5,"distance":55,"x":0,"z":0,"yaw":0}
+]

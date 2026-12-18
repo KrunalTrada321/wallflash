@@ -1,5 +1,5 @@
 {
-  "westLimit": -558,
+  "westLimit": -930,
   "eastLimit": 358,
   "island": {"west": 184, "east": 338, "north": 48, "south": 186},
   "bridge": {"west": 80, "east": 189, "north": 104, "south": 116},
@@ -13,10 +13,16 @@
       {"x": 64, "z": 110}, {"x": 82, "z": 110}, {"x": 144, "z": 110}, {"x": 194, "z": 110},
       {"x": 218, "z": 67}, {"x": 278, "z": 64}, {"x": 317, "z": 81}, {"x": 321, "z": 145},
       {"x": 293, "z": 168}, {"x": 228, "z": 165}, {"x": 201, "z": 140}, {"x": 194, "z": 110}
+    ]},
+    {"id": "airport-boulevard", "width": 13, "points": [
+      {"x": -539, "z": 3}, {"x": -580, "z": 52}, {"x": -599, "z": 53}, {"x": -600, "z": 101},
+      {"x": -691, "z": 101}, {"x": -727, "z": 72}, {"x": -755, "z": 52}
     ]}
   ],
   "waypoints": [
     {"id": "cedar-loop", "name": "Cedar Loop", "icon": "leaf-outline", "x": -538, "z": -28},
-    {"id": "eastbreak-island", "name": "Eastbreak Island", "icon": "water-outline", "x": 297, "z": 166}
+    {"id": "eastbreak-island", "name": "Eastbreak Island", "icon": "water-outline", "x": 297, "z": 166},
+    {"id": "skyline-mall", "name": "Skyline Mall", "icon": "storefront-outline", "x": -602, "z": 53},
+    {"id": "airport", "name": "Westhaven Airport", "icon": "airplane-outline", "x": -785, "z": -142}
   ]
 }

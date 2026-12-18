@@ -12,7 +12,7 @@ type Outfit = {
 
 export const OUTFITS = {
   original: {
-    name: 'Marina Signature', description: 'Navy jacket, charcoal trousers, white trainers and framed sunglasses', price: 0, swatch: '#26394a',
+    name: 'Marina Signature', description: 'Navy jacket, charcoal trousers, charcoal trainers and framed sunglasses', price: 0, swatch: '#26394a',
     shirt: [1, 1, 1, 1], pants: [1, 1, 1, 1], accessories: true,
   },
   track: {

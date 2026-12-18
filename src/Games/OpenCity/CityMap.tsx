@@ -8,6 +8,8 @@ import type {GameHud} from './CityScene';
 import city from './waterfront.json';
 import highlands from './highlands.json';
 import expansion from './expansion.json';
+import bikeTraffic from './bikeTraffic.json';
+import {airport, districtMall, runways} from './airportDistrict';
 import {LANDMARKS, type Waypoint, type WorldPoint} from './navigation';
 import {AIR_PADS, CAMPAIGN, DEPOT, ISLAND, PUBLIC_HELIPAD, type MissionId} from './campaign';
 
@@ -41,6 +43,7 @@ const VEHICLE_PLACES: Waypoint[] = [
   {...DEPOT, id: 'depot', name: 'West Depot', icon: 'car-sport-outline'},
   {...AIR_PADS[0], id: 'helipad', name: 'Harbor helipad', icon: 'airplane-outline'},
   {x: 81, z: 55, id: 'dock', name: 'Ferry docks', icon: 'boat-outline'},
+  ...bikeTraffic.flatMap(({id, name, x, z}) => name ? [{x, z, id, name, icon: 'bicycle-outline'}] : []),
 ];
 const INTERIOR_PLACES: Waypoint[] = city.harbor.activities;
 const extensionRoads = expansion.roads.map(road => ({...road, line: road.points.map(({x, z}) => `${x},${z}`).join(' ')}));
@@ -50,6 +53,18 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
     <>
       <Rect x={west} y={north} width={east - west} height={south - north} fill="#233c3b" />
       <Rect x={expansion.westLimit} y={north} width={west - expansion.westLimit} height={south - north} fill="#3a5346" />
+      <Rect x={airport.west} y={airport.north} width={airport.east - airport.west} height={airport.south - airport.north}
+        fill="#56696d" stroke="#93a5a7" strokeWidth={1} />
+      {runways.map(runway => (
+        <G key={runway.x}>
+          <Rect x={runway.x - runway.width / 2} y={runway.north} width={runway.width} height={runway.south - runway.north}
+            fill="#1d2832" />
+          <Line x1={runway.x} x2={runway.x} y1={runway.north + 6} y2={runway.south - 6}
+            stroke="#b7cbd7" strokeWidth={1} strokeDasharray="7 5" />
+        </G>
+      ))}
+      <Rect x={districtMall.west} y={districtMall.north} width={districtMall.east - districtMall.west}
+        height={districtMall.south - districtMall.north} fill="#506d87" stroke="#b8cfe3" strokeWidth={1.2} />
       <Rect x={expansion.bridge.west} y={expansion.bridge.north}
         width={expansion.bridge.east - expansion.bridge.west} height={expansion.bridge.south - expansion.bridge.north} fill="#9b9e91" />
       <Rect x={expansion.island.west} y={expansion.island.north}
@@ -189,15 +204,16 @@ export function Minimap({hud, destination, path, missions, open}: MapData & {ope
   const viewBox = indoor ? `${MALL_BOUNDS.x} ${MALL_BOUNDS.z} ${MALL_BOUNDS.width} ${MALL_BOUNDS.height}`
     : hud.walking ? `${hud.x - 83} ${hud.z - 40} 166 80` : `${hud.x - 117} ${hud.z - 57} 234 114`;
   return (
-    <Pressable onPress={open} accessibilityRole="button" accessibilityLabel="Open full city map"
+    <Pressable accessibilityRole="button" accessibilityLabel="Open full city map" onPress={open}
       style={({pressed}) => [styles.mini, pressed && styles.pressed]}>
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
         <Svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio={indoor ? 'xMidYMid meet' : 'xMidYMid slice'}>
           <CityLayers hud={hud} full={indoor} indoor={indoor} destination={destination} path={path} missions={missions} />
         </Svg>
       </View>
-      <Text style={styles.north}>N</Text>
-      <View style={styles.expand}><Ionicons name="expand-outline" color="#e8f8ee" size={14} /></View>
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <Text style={styles.north}>N</Text>
+      </View>
     </Pressable>
   );
 }
@@ -411,7 +427,6 @@ const styles = StyleSheet.create({
   pressed: {opacity: 0.8},
   north: {position: 'absolute', left: 6, top: 4, fontSize: 10, color: '#eff8ee', fontWeight: '900',
     textShadowColor: '#142124', textShadowRadius: 4, textShadowOffset: {width: 0, height: 1}},
-  expand: {position: 'absolute', bottom: 4, right: 4, padding: 4, borderRadius: 5, backgroundColor: '#102629e8'},
   full: {...StyleSheet.absoluteFillObject, backgroundColor: '#112326', paddingHorizontal: 10, paddingVertical: 8, gap: 6},
   heading: {flexDirection: 'row', alignItems: 'center', gap: 11},
   close: {width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#28424a'},

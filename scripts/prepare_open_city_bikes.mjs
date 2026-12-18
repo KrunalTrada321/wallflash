@@ -1,7 +1,7 @@
 // Usage: OPEN_CITY_PYTHON=python3 node scripts/prepare_open_city_bikes.mjs <tools-workspace>
-// Assembles ready-made sport bikes with existing rider and non-sport bike helpers.
+// Assembles the sport bikes and their rider models.
 import {createRequire} from 'node:module';
-import {mkdtemp, mkdir, rm, unlink} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -43,20 +43,23 @@ try {
     for (const node of template.nodes) normalized.addChild(doc.createNode(slug).setMesh(node.mesh).setMatrix(node.matrix));
     bike.addChild(normalized); scene.addChild(bike);
   }
-  await addBike('superbike', 'red-sport-bike-motorcycle', 2.15);
-  await addBike('apexBike', 'blue-sport-bike-motorcycle', 2.19);
-  await addBike('cometBike', 'red-sport-bike-motorcycle', 2.06);
-  await addBike('public_apexBike', 'blue-sport-bike-motorcycle', 2.19);
-  await addBike('public_cometBike', 'red-sport-bike-motorcycle', 2.06);
+  const specs = {
+    superbike: ['red-sport-bike-motorcycle', 2.15],
+    apexBike: ['blue-sport-bike-motorcycle', 2.19],
+    cometBike: ['red-sport-bike-motorcycle', 2.06],
+  };
+  for (const [id, args] of Object.entries(specs)) await addBike(id, ...args);
+  const publicBikes = JSON.parse(await readFile(resolve(root, 'src/Games/OpenCity/bikeTraffic.json'), 'utf8'));
+  for (const {model, vehicle} of publicBikes) {
+    await addBike(model, ...specs[vehicle]);
+  }
   doc.getRoot().setExtras({sportsBikeSource: 'Mint free model library', license: 'CC0-1.0',
     models: ['https://mint.gg/free-3d-models/red-sport-bike-motorcycle', 'https://mint.gg/free-3d-models/blue-sport-bike-motorcycle']});
   await doc.transform(weld(), dedup(), prune(), unpartition());
-  const output = resolve(root, 'src/assets/game/open-city/runtime/open-city');
+  const output = resolve(root, 'src/assets/game/open-city/scene');
   await mkdir(output, {recursive: true});
   await io.write(join(output, 'player_bikes.glb'), doc);
-  // The former procedural sports-bike bundle is no longer a runtime dependency.
-  try {await unlink(join(output, 'player_bikes_placeholder.glb'));} catch (error) {if (error.code !== 'ENOENT') throw error;}
-  console.log('Prepared red and blue sport bikes for three owned slots and two public bikes.');
+  console.log('Prepared owned bikes, parked bikes and traffic riders.');
 } finally {
   await rm(temporary, {recursive: true, force: true});
 }

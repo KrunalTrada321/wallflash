@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Alert, NativeModules, Platform } from "react-native";
 
 export type WallpaperTarget = "home" | "lock" | "both";
@@ -17,26 +17,23 @@ export function useLiveWallpaper() {
   const busy = useRef(false);
   const [settingLiveWallpaper, setSettingLiveWallpaper] = useState(false);
 
-  const setLiveWallpaper = async (source?: string) => {
-    if (!wallpaper || busy.current) return;
+  const setLiveWallpaper = useCallback(async (source?: string) => {
+    if (!wallpaper || busy.current) return false;
     busy.current = true;
     setSettingLiveWallpaper(true);
     try {
-      if (source) {
-        await wallpaper.setVideoWallpaper(source);
-      } else {
-        await wallpaper.pickVideoWallpaper();
-      }
+      return await (source ? wallpaper.setVideoWallpaper(source) : wallpaper.pickVideoWallpaper());
     } catch (error) {
       Alert.alert(
         "Couldn’t set live wallpaper",
         error instanceof Error ? error.message : "Try another video file.",
       );
+      return false;
     } finally {
       busy.current = false;
       setSettingLiveWallpaper(false);
     }
-  };
+  }, []);
 
   return { settingLiveWallpaper, setLiveWallpaper };
 }

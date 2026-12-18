@@ -2,7 +2,10 @@ import supercars from './supercars.json';
 import {pedestrianPose, PEDESTRIAN_COUNT} from './pedestrians';
 import {cameraClearance, freeSpace, groundHeight, isInsideGalleria, pointClearOfVehicles, settleAircraft, type TrafficCar, type TrafficPosition} from './simulation';
 import {PUBLIC_HELIPAD, type VehicleId} from './campaign';
-import {BIKES} from './bikes';
+import {BIKES, isBike} from './bikes';
+import bikeTraffic from './bikeTraffic.json';
+import {AIRPORT_PLANES, isPlane} from './airportDistrict';
+import {VEHICLES} from './campaign';
 
 export type Weapon = 'fists' | 'gun';
 export type StreetAction = {id: number; kind: 'jump' | 'attack' | 'rest'; weapon: Weapon};
@@ -28,7 +31,17 @@ type Person = ReturnType<typeof createPeople>[number];
 export function updatePerson(person: Person, index: number, dt: number, playerX: number, playerZ: number, onFoot: boolean, worldTime: number,
   mayCounter = false, traffic: readonly TrafficPosition[] = [], personal: TrafficPosition | null = null) {
   'worklet';
-  if (person.child) return false;
+  if (person.child) {
+    if (person.running) {
+      person.routeTime += dt;
+      const play = pedestrianPose(index, person.routeTime);
+      person.x = play.x;
+      person.z = play.z;
+      person.yaw = play.yaw;
+      person.moving = true;
+    }
+    return false;
+  }
   const dx = playerX - person.x;
   const dz = playerZ - person.z;
   const distance = Math.hypot(dx, dz);
@@ -247,17 +260,14 @@ const routes = [
 const RUN_X = [1, 0, -1, 0];
 const RUN_Z = [0, -1, 0, 1];
 const PARKED_CARS = [
-  {x: -24, z: 57.8, yaw: Math.PI / 2}, {x: 67.8, z: 22, yaw: 0}, {x: -73, z: 51.8, yaw: -Math.PI / 2},
-  {x: 12, z: 57.9, yaw: Math.PI / 2},
+  {x: -24, z: 57.8, yaw: Math.PI / 2}, {x: 67.8, z: 22, yaw: 0},
 ];
 export const TRAFFIC_COUNT = supercars.length;
 const DRIVING_COUNT = TRAFFIC_COUNT - PARKED_CARS.length;
 export const PUBLIC_HELICOPTER_INDEX = TRAFFIC_COUNT;
-export const PUBLIC_BIKES = [
-  {vehicle: 'apexBike', x: 74, z: 251, yaw: 0.3},
-  {vehicle: 'cometBike', x: 76, z: 257, yaw: -0.2},
-] as const;
-export const TRAFFIC_ENTITY_COUNT = TRAFFIC_COUNT + 1 + PUBLIC_BIKES.length;
+export const FIRST_PUBLIC_BIKE_INDEX = PUBLIC_HELICOPTER_INDEX + 1;
+export const FIRST_PUBLIC_PLANE_INDEX = FIRST_PUBLIC_BIKE_INDEX + bikeTraffic.length;
+export const TRAFFIC_ENTITY_COUNT = FIRST_PUBLIC_PLANE_INDEX + AIRPORT_PLANES.length;
 
 function trafficPose(route: typeof routes[number], distance: number) {
   'worklet';
@@ -288,15 +298,22 @@ function trafficPose(route: typeof routes[number], distance: number) {
 }
 
 export function createTraffic() {
-  return Array.from({length: TRAFFIC_ENTITY_COUNT}, (_, index): TrafficCar & {distance: number; route: number} => {
+  return Array.from({length: TRAFFIC_ENTITY_COUNT}, (_, index): TrafficCar & {distance: number; route: number; lean?: number} => {
     if (index === PUBLIC_HELICOPTER_INDEX) {
       return {...PUBLIC_HELIPAD, name: 'Flight Trainer', vehicle: 'helicopter', state: 'parked', speed: 0, distance: 0, route: -1};
     }
-    if (index > PUBLIC_HELICOPTER_INDEX) {
-      const bike = PUBLIC_BIKES[index - PUBLIC_HELICOPTER_INDEX - 1];
-      const spec = BIKES[bike.vehicle];
-      return {...bike, name: spec.name, length: spec.length, topSpeed: spec.speed,
-        state: 'parked', speed: 0, distance: 0, route: -1};
+    if (index >= FIRST_PUBLIC_PLANE_INDEX) {
+      const {vehicle, x, z, yaw, length} = AIRPORT_PLANES[index - FIRST_PUBLIC_PLANE_INDEX];
+      if (!isPlane(vehicle)) throw new Error('Unknown airport aircraft ' + vehicle);
+      return {x, z, yaw, vehicle, name: VEHICLES[vehicle].name, length, state: 'parked', speed: 0, distance: 0, route: -1};
+    }
+    if (index >= FIRST_PUBLIC_BIKE_INDEX) {
+      const {vehicle, x, z, yaw, route, distance} = bikeTraffic[index - FIRST_PUBLIC_BIKE_INDEX];
+      if (!isBike(vehicle)) throw new Error('Unknown public bike ' + vehicle);
+      const spec = BIKES[vehicle];
+      const pose = route < 0 ? {x, z, yaw} : trafficPose(routes[route], distance);
+      return {...pose, vehicle, route, distance, name: spec.name, length: spec.length, topSpeed: spec.speed,
+        state: route < 0 ? 'parked' : 'moving', speed: route < 0 ? 0 : 10};
     }
     const spec = supercars[index];
     const vehicle: VehicleId = spec.family === 'track' || spec.family === 'prototype' ? 'apex' : 'touring';
@@ -334,6 +351,16 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
         car.altitude = 0;
       }
     }
+    if (index >= FIRST_PUBLIC_BIKE_INDEX && car.state === 'parked' && car.route < 0) {
+      const home = index >= FIRST_PUBLIC_PLANE_INDEX ? AIRPORT_PLANES[index - FIRST_PUBLIC_PLANE_INDEX] : bikeTraffic[index - FIRST_PUBLIC_BIKE_INDEX];
+      const moved = Math.hypot(car.x - home.x, car.z - home.z) > 12;
+      if (moved && Math.hypot(car.x - playerX, car.z - playerZ) > 105 &&
+        Math.hypot(home.x - playerX, home.z - playerZ) > 32) {
+        car.x = home.x;
+        car.z = home.z;
+        car.yaw = home.yaw;
+      }
+    }
     if (car.state === 'claimed' || car.route < 0) continue;
     const route = routes[car.route];
     if (car.state === 'parked') {
@@ -367,13 +394,21 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
       if (forward > 0 && Math.abs(x * fz - z * fx) < 2.1) clearance = Math.min(clearance, forward);
     }
     const atDoor = walking && Math.hypot(playerX - car.x, playerZ - car.z) < 7.2;
-    const target = atDoor ? 0 : Math.min(look.turning ? 6.2 : 8 + index % 3 * 1.5, Math.max(0, clearance - 4.2) * 1.4);
+    const bike = index >= FIRST_PUBLIC_BIKE_INDEX;
+    const cruiseSpeed = bike ? 12 : 8 + index % 3 * 1.5;
+    const target = atDoor ? 0 : Math.min(look.turning ? 6.2 : cruiseSpeed, Math.max(0, clearance - 4.2) * 1.4);
     car.speed += (target - car.speed) * Math.min(1, dt * (target < car.speed ? 7 : 2));
     car.distance += car.speed * dt;
     const pose = trafficPose(route, car.distance);
     car.x = pose.x;
     car.z = pose.z;
     const angle = pose.yaw - car.yaw;
-    car.yaw += Math.atan2(Math.sin(angle), Math.cos(angle)) * Math.min(1, dt * 7);
+    const turn = Math.atan2(Math.sin(angle), Math.cos(angle));
+    car.yaw += turn * Math.min(1, dt * 7);
+    if (bike) {
+      const targetLean = Math.max(-0.38, Math.min(0.38, -turn * Math.min(1, car.speed / 5)));
+      const lean = car.lean ?? 0;
+      car.lean = lean + (targetLean - lean) * Math.min(1, dt * 7);
+    }
   }
 }

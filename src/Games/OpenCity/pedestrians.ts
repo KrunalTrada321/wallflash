@@ -1,22 +1,38 @@
 import city from './waterfront.json';
 
 const LANDMARK_PEDESTRIANS = 4;
-const DISTRICT_PEDESTRIANS = city.districts.length * 3;
+const districts = [...city.districts,
+  {name: 'Skyline Plaza', minX: -598, maxX: -581, minZ: 31, maxZ: 82},
+  {name: 'Skyline Mall', minX: -677, maxX: -608, minZ: 22, maxZ: 88},
+  {name: 'Airport Terminal', minX: -747, maxX: -729, minZ: -4, maxZ: 49}];
+const DISTRICT_PEDESTRIANS = districts.length * 6;
 const TALK_SPOTS = [
   {x: -35, z: 61, count: 3}, {x: -51, z: 47, count: 3}, {x: 77, z: 48, count: 3},
   {x: 33, z: 34, count: 3}, {x: -157, z: 33, count: 3}, {x: -108, z: -5, count: 3},
   {x: 35, z: -43, count: 3}, {x: -306, z: -113, count: 3}, {x: 26, z: 84, count: 3},
+  {x: -42, z: 70, count: 4}, {x: -18, z: 49, count: 3}, {x: -59, z: 45, count: 3},
+  {x: -589, z: 57, count: 4}, {x: -629, z: 48, count: 4}, {x: -739, z: 11, count: 3},
 ];
 const CHAT_START = DISTRICT_PEDESTRIANS + LANDMARK_PEDESTRIANS;
 const CHILDREN = [{x: 45.1, z: -44.93}, {x: 47.5, z: -44.95}, {x: 49.6, z: -44.92}];
 const CHILD_START = CHAT_START + TALK_SPOTS.reduce((count, spot) => count + spot.count, 0);
+const PLAY_START = CHILD_START + CHILDREN.length;
 export const CROSSING_PEDESTRIAN = DISTRICT_PEDESTRIANS + 2;
-export const PEDESTRIAN_COUNT = CHILD_START + CHILDREN.length;
+export const PEDESTRIAN_COUNT = PLAY_START + 8;
 
 export type PedestrianPose = {x: number; z: number; yaw: number; running: boolean; group?: number; speaker?: boolean; child?: boolean};
 
 export function pedestrianPose(index: number, time: number): PedestrianPose {
   'worklet';
+  if (index >= PLAY_START) {
+    const number = index - PLAY_START;
+    const local = number % 4;
+    const angle = time * (0.78 + local * 0.08) + local * Math.PI / 2;
+    const radius = 2.1 + local * 0.45;
+    const location = number < 4 ? {x: 28, z: 38} : {x: -624, z: 54};
+    return {x: location.x + Math.sin(angle) * radius, z: location.z + Math.cos(angle) * radius,
+      yaw: angle + Math.PI / 2, running: true, child: true};
+  }
   if (index >= CHILD_START) {
     const cabinet = CHILDREN[index - CHILD_START];
     return {x: cabinet.x, z: cabinet.z, yaw: Math.PI, running: false, child: true, speaker: true};
@@ -42,9 +58,10 @@ export function pedestrianPose(index: number, time: number): PedestrianPose {
     return {x: -31, z: 48.6 + crossing * 13.5, yaw: phase < 14 ? 0 : Math.PI, running: false};
   }
   if (landmark === 3) return {x: -42.56, z: 64.3, yaw: Math.PI, running: false};
-  const district = city.districts[index % city.districts.length];
-  const lane = Math.floor(index / city.districts.length);
-  const running = lane === 1 && (district.name === 'Harbor Park' || district.name === 'South Gardens');
+  const district = districts[index % districts.length];
+  const lane = Math.floor(index / districts.length);
+  const running = lane === 1 && (district.name === 'Harbor Park' || district.name === 'South Gardens' ||
+    district.name === 'Skyline Plaza') || lane === 4 && index % 3 === 1;
   const inset = 1.2 + lane * 0.55;
   const west = district.minX + inset;
   const east = district.maxX - inset;
@@ -53,7 +70,7 @@ export function pedestrianPose(index: number, time: number): PedestrianPose {
   const width = east - west;
   const depth = south - north;
   const perimeter = 2 * (width + depth);
-  const start = index === 1 ? 10.5 : perimeter * (lane + 1) / 4 + 6 * index;
+  const start = index === 1 ? 10.5 : perimeter * (lane + 1) / 6 + 6 * index;
   let distance = (time * (running ? 3.4 : 1.5) + start) % perimeter;
   if (distance < width) {
     return {x: west + distance, z: south, yaw: Math.PI / 2, running};

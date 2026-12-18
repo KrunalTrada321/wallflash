@@ -148,12 +148,12 @@ function transferSkin(positions, samples) {
 }
 
 function splitOutfit(indices, positions) {
-  const groups = [[], [], []];
+  const groups = [[], [], [], []];
   for (let i = 0; i < indices.length; i += 3) {
     const face = [indices[i], indices[i + 1], indices[i + 2]];
     const x = Math.abs(face.reduce((sum, index) => sum + positions[index * 3], 0) / 3);
     const y = face.reduce((sum, index) => sum + positions[index * 3 + 1], 0) / 3;
-    const part = y > 2.42 && y < 4.13 && x < 2.04 ? 1 : y >= -0.05 && y <= 2.42 ? 2 : 0;
+    const part = y > 2.42 && y < 4.13 && x < 2.04 ? 1 : y >= -0.05 && y <= 2.42 ? (y < 0.5 ? 3 : 2) : 0;
     groups[part].push(...face);
   }
   return groups;
@@ -163,7 +163,6 @@ function splitOutfit(indices, positions) {
 function stylePlayer(doc, buffer) {
   const root = doc.getRoot();
   const head = root.listNodes().find(node => node.getName() === 'Head');
-  const hair = doc.createMaterial('Espresso swept hair').setBaseColorFactor([0.025, 0.017, 0.013, 1]).setRoughnessFactor(0.82);
   const frame = doc.createMaterial('Satin champagne frames').setBaseColorFactor([0.66, 0.48, 0.22, 1]).setMetallicFactor(0.75).setRoughnessFactor(0.3);
   const lens = doc.createMaterial('Midnight blue lenses').setBaseColorFactor([0.018, 0.055, 0.09, 1]).setMetallicFactor(0.45).setRoughnessFactor(0.18);
   function shape(material) {
@@ -178,17 +177,6 @@ function stylePlayer(doc, buffer) {
       part.indices.push(n,n+1,n+2,n,n+2,n+3);
     }
   }
-  function ellipsoid(part, cx, cy, cz, rx, ry, rz, sweep = 0) {
-    const start = part.positions.length/3, rings = 8, sides = 16;
-    for (let r=0;r<=rings;r++) for(let a=0;a<=sides;a++) {
-      const phi=r/rings*Math.PI, theta=a/sides*Math.PI*2;
-      const x=Math.sin(phi)*Math.cos(theta), y=Math.cos(phi), z=Math.sin(phi)*Math.sin(theta);
-      part.positions.push(cx+rx*x,cy+ry*y,cz+rz*z-sweep*Math.max(0,y));
-      const nx=x/rx, ny=y/ry, nz=z/rz, length=Math.hypot(nx,ny,nz);
-      part.normals.push(nx/length,ny/length,nz/length);
-      if(r<rings && a<sides) {const i=start+r*(sides+1)+a;part.indices.push(i,i+1,i+sides+1,i+1,i+sides+2,i+sides+1);}
-    }
-  }
   function attach(name, parts) {
     const mesh=doc.createMesh(name);
     for(const part of parts) mesh.addPrimitive(doc.createPrimitive().setMaterial(part.material)
@@ -198,10 +186,6 @@ function stylePlayer(doc, buffer) {
     const node=root.listNodes().find(node=>node.getName()===name) ?? doc.createNode(name);
     node.setMesh(mesh).setTranslation([0,0,0]); head.addChild(node);
   }
-  const styled=shape(hair);
-  ellipsoid(styled,0,0.57,-0.02,0.32,0.18,0.31,0.045);
-  ellipsoid(styled,-0.025,0.68,0.06,0.29,0.16,0.25,0.11);
-  attach('Swept-back hair',[styled]);
   const frames=shape(frame), lenses=shape(lens);
   for(const side of [-1,1]) {
     const x=side*0.135;
@@ -255,7 +239,7 @@ for (const character of characters.filter(item => !process.env.OPEN_CITY_PLAYER_
   const player = character.donor === 'hero';
   const groups = player ? splitOutfit(indices, positions) : [indices];
   groups.forEach((faces, i) => {
-    const material = doc.createMaterial(['Character', 'Shirt', 'Pants'][i]).setBaseColorTexture(texture)
+    const material = doc.createMaterial(['Character', 'Shirt', 'Pants', 'Shoes'][i]).setBaseColorTexture(texture)
       .setMetallicFactor(0).setRoughnessFactor(player && i === 1 ? 0.62 : 0.84);
     if (player && i > 0) material.setBaseColorTexture(null);
     const primitive = doc.createPrimitive().setMaterial(material).setIndices(
@@ -268,7 +252,7 @@ for (const character of characters.filter(item => !process.env.OPEN_CITY_PLAYER_
         let color = i === 1 ? [0.026, 0.055, 0.11] : [0.045, 0.052, 0.065];
         if (i === 1 && y > 3.2 && x < 0.29 && z > 0.18) color = [0.78, 0.8, 0.76];
         if (i === 1 && (y < 2.62 || x > 1.72)) color = [0.012, 0.018, 0.03];
-        if (i === 2 && y < 0.6) color = [0.76, 0.8, 0.82];
+        if (i === 3) color = y < 0.13 ? [0.075, 0.079, 0.079] : [0.025, 0.032, 0.038];
         colors.set(color, v);
       }
       primitive.setAttribute('COLOR_0', doc.createAccessor('Tailored outfit', buffer).setType('VEC3').setArray(colors));

@@ -1,4 +1,4 @@
-"""Build clearly labeled primitive bike placeholders; replace meshes without changing IDs."""
+"""Build offline rider helpers and the remaining non-sport bikes for the GLB assembler."""
 from build_open_city_assets import Mesh
 
 SPECS = [('superbike', '#ff536d', 2.15), ('naked', '#51e7c5', 2.05),
@@ -6,7 +6,7 @@ SPECS = [('superbike', '#ff536d', 2.15), ('naked', '#51e7c5', 2.05),
          ('apexBike', '#51a8ff', 2.19), ('cometBike', '#efbc49', 2.06)]
 
 
-def build():
+def build(output):
     parts = []
     for name, color, length in SPECS:
         mesh = Mesh()
@@ -39,7 +39,8 @@ def build():
         mesh.box(0, 1.00, .51, .75, .07, .08, '#3c4650', 'metal')
         mesh.box(0, .91, .67, .28, .11, .08, '#e6f9ff', 'car_head')
         mesh.box(0, .78, -.68, .24, .07, .06, '#ff364e', 'car_tail')
-        parts.append((name, mesh, None, None))
+        if name not in ('superbike', 'apexBike', 'cometBike'):
+            parts.append((name, mesh, None, None))
         rider = Mesh()
         rider.box(0, .88, -.18, .40, .48, .28, '#25394b')
         rider.box(0, 1.36, -.08, .29, .31, .30, color, 'sports_paint')
@@ -48,8 +49,8 @@ def build():
             rider.box(side * .26, .50, -.10, .15, .43, .18, '#28323f')
             rider.box(side * .25, 1.03, .18, .12, .12, .62, '#25394b')
         parts.append((name + '_rider', rider, None, None))
-    Mesh().write('player_bikes_placeholder', parts=parts, copies={'public_apexBike': 'apexBike', 'public_cometBike': 'cometBike'})
+    Mesh().write('bike_helpers', parts=parts, output=output)
 
 
 if __name__ == '__main__':
-    build()
+    raise SystemExit("Use: node scripts/prepare_open_city_bikes.mjs <tools-workspace>")

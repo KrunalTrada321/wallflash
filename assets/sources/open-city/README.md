@@ -37,3 +37,59 @@ node scripts/rig_open_city_npcs.mjs /path/to/tools-workspace
 The Python scenery builder reads donor rigs from this source directory, never
 from the shipped runtime asset folder. It does not generate the retired
 procedural car fleet, pickup, or scooter.
+
+## Prepare the downloaded city buildings
+
+`city/kenney-commercial` contains the 19 GLB designs used in the city, their
+palette texture, the original CC0 license, download provenance and the generated
+49-lot placement manifest. The pack was obtained from the public OpenGameArt
+archive linked in `SOURCE.json`. No unused GLB variants from the archive are kept.
+
+With Python + Pillow and the glTF Transform tools workspace available:
+
+```sh
+OPEN_CITY_PYTHON=python3 node scripts/prepare_open_city_world.mjs /path/to/tools-workspace
+```
+
+This builds the existing waterfront ground and combines it with Kenney's
+buildings into the runtime `city_block.glb`. Repeated designs share meshes and
+materials. Textures are embedded in the resulting GLB. Building dimensions and
+rooftop heights match `waterfront.json`, so road, mission, NPC and collision data
+remain aligned. All 19 source designs are used across 49 lots, with facade
+orientation chosen toward the closest street.
+
+The general Python scenery builder now writes intermediate `city_ground.glb`
+into a temporary folder rather than overwriting the final city with bare ground.
+Its console output gives a path that can be passed to the same Node builder with
+`--ground /path/to/city_ground.glb`.
+
+## Regenerate the fighting animations
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/prepare_open_city_combat.py
+node scripts/rig_open_city_npcs.mjs /path/to/tools-workspace
+```
+
+The donor clip revision is recorded in each GLB, making regeneration idempotent.
+The boxing clips use a two-bone arm solve after the chest rotation, close the
+hands, keep the rear fist in guard, and include full-body and upper-body variants.
+The upper-body clips preserve walking legs. Both punches last 0.56 seconds and
+reach contact at 0.20 seconds, matching the runtime melee timers. Hit reaction
+clips last 0.32 seconds. All 20 pedestrians and the player include these clips.
+
+## Prepare the ready-made sport bikes
+
+`bikes/SOURCE.json` records the public download links, licence pages and hashes
+for the red and blue sport-bike GLBs downloaded from Mint's free CC0 library.
+These were existing downloads, not new paid model-generation requests.
+
+```sh
+OPEN_CITY_PYTHON=python3 node scripts/prepare_open_city_bikes.mjs /path/to/tools-workspace
+```
+
+This combines the two models with rider helpers and the existing non-sport bike
+geometry into `player_bikes.glb`. Vortex Superbike and Comet R use the red design;
+Apex RR uses the blue/white design. Public Apex RR and Comet R bikes share the
+same meshes. IDs, prices and physics remain compatible with saved ownership.
+The previous `player_bikes_placeholder.glb` is removed by this builder after the
+new bundle has been written. Helpers are generated only in a temporary folder.

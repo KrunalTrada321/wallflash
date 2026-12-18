@@ -1,0 +1,492 @@
+[
+  {
+    "lot": 0,
+    "source": "building-a.glb",
+    "x": -46,
+    "z": -37,
+    "yaw": -1.5707963267948966,
+    "width": 16,
+    "depth": 12,
+    "roofY": 19.33
+  },
+  {
+    "lot": 1,
+    "source": "building-j.glb",
+    "x": -21,
+    "z": -38,
+    "yaw": 3.141592653589793,
+    "width": 16,
+    "depth": 12,
+    "roofY": 12.33
+  },
+  {
+    "lot": 2,
+    "source": "building-d.glb",
+    "x": -46,
+    "z": -17,
+    "yaw": 0,
+    "width": 14,
+    "depth": 11,
+    "roofY": 13.33
+  },
+  {
+    "lot": 3,
+    "source": "building-h.glb",
+    "x": -22,
+    "z": -17,
+    "yaw": 0,
+    "width": 17,
+    "depth": 12,
+    "roofY": 16.33
+  },
+  {
+    "lot": 4,
+    "source": "building-c.glb",
+    "x": -46,
+    "z": 17,
+    "yaw": 3.141592653589793,
+    "width": 14,
+    "depth": 12,
+    "roofY": 11.33
+  },
+  {
+    "lot": 5,
+    "source": "building-n.glb",
+    "x": -22,
+    "z": 18,
+    "yaw": 3.141592653589793,
+    "width": 18,
+    "depth": 13,
+    "roofY": 14.33
+  },
+  {
+    "lot": 6,
+    "source": "building-e.glb",
+    "x": -44,
+    "z": 38,
+    "yaw": 0,
+    "width": 20,
+    "depth": 12,
+    "roofY": 11.33
+  },
+  {
+    "lot": 7,
+    "source": "building-e.glb",
+    "x": -21,
+    "z": 39,
+    "yaw": 0,
+    "width": 15,
+    "depth": 11,
+    "roofY": 9.33
+  },
+  {
+    "lot": 8,
+    "source": "building-skyscraper-e.glb",
+    "x": 19,
+    "z": -16,
+    "yaw": 0,
+    "width": 15,
+    "depth": 12,
+    "roofY": 24.33
+  },
+  {
+    "lot": 9,
+    "source": "building-skyscraper-b.glb",
+    "x": 43,
+    "z": -16,
+    "yaw": 0,
+    "width": 17,
+    "depth": 12,
+    "roofY": 30.33
+  },
+  {
+    "lot": 10,
+    "source": "building-l.glb",
+    "x": -80,
+    "z": -34,
+    "yaw": 1.5707963267948966,
+    "width": 12,
+    "depth": 19,
+    "roofY": 18.33
+  },
+  {
+    "lot": 11,
+    "source": "building-skyscraper-a.glb",
+    "x": -80,
+    "z": -12,
+    "yaw": 0,
+    "width": 12,
+    "depth": 15,
+    "roofY": 22.33
+  },
+  {
+    "lot": 12,
+    "source": "building-k.glb",
+    "x": -79,
+    "z": 23,
+    "yaw": 1.5707963267948966,
+    "width": 11,
+    "depth": 24,
+    "roofY": 16.33
+  },
+  {
+    "lot": 13,
+    "source": "building-skyscraper-a.glb",
+    "x": -41,
+    "z": -69,
+    "yaw": 0,
+    "width": 29,
+    "depth": 12,
+    "roofY": 18.33
+  },
+  {
+    "lot": 14,
+    "source": "building-skyscraper-a.glb",
+    "x": 22,
+    "z": -70,
+    "yaw": 0,
+    "width": 23,
+    "depth": 12,
+    "roofY": 31.33
+  },
+  {
+    "lot": 15,
+    "source": "building-skyscraper-a.glb",
+    "x": 50,
+    "z": -69,
+    "yaw": 1.5707963267948966,
+    "width": 17,
+    "depth": 12,
+    "roofY": 23.33
+  },
+  {
+    "lot": 16,
+    "source": "building-c.glb",
+    "x": 48,
+    "z": 16,
+    "yaw": 1.5707963267948966,
+    "width": 12,
+    "depth": 10,
+    "roofY": 7.33
+  },
+  {
+    "lot": 17,
+    "source": "building-c.glb",
+    "x": -173,
+    "z": -36,
+    "yaw": -1.5707963267948966,
+    "width": 16,
+    "depth": 12,
+    "roofY": 13.33
+  },
+  {
+    "lot": 18,
+    "source": "building-g.glb",
+    "x": -148,
+    "z": -36,
+    "yaw": 3.141592653589793,
+    "width": 18,
+    "depth": 12,
+    "roofY": 18.33
+  },
+  {
+    "lot": 19,
+    "source": "building-e.glb",
+    "x": -173,
+    "z": -18,
+    "yaw": 0,
+    "width": 15,
+    "depth": 10,
+    "roofY": 8.33
+  },
+  {
+    "lot": 20,
+    "source": "building-k.glb",
+    "x": -147,
+    "z": -17,
+    "yaw": 0,
+    "width": 17,
+    "depth": 10,
+    "roofY": 13.33
+  },
+  {
+    "lot": 21,
+    "source": "building-e.glb",
+    "x": -106,
+    "z": -36,
+    "yaw": 3.141592653589793,
+    "width": 19,
+    "depth": 11,
+    "roofY": 11.33
+  },
+  {
+    "lot": 22,
+    "source": "building-m.glb",
+    "x": -105,
+    "z": -17,
+    "yaw": 0,
+    "width": 19,
+    "depth": 11,
+    "roofY": 16.33
+  },
+  {
+    "lot": 23,
+    "source": "building-skyscraper-a.glb",
+    "x": -107,
+    "z": 19,
+    "yaw": 3.141592653589793,
+    "width": 15,
+    "depth": 12,
+    "roofY": 20.33
+  },
+  {
+    "lot": 24,
+    "source": "building-i.glb",
+    "x": -105,
+    "z": 38,
+    "yaw": 0,
+    "width": 15,
+    "depth": 11,
+    "roofY": 13.33
+  },
+  {
+    "lot": 25,
+    "source": "building-skyscraper-a.glb",
+    "x": -156,
+    "z": -81,
+    "yaw": 0,
+    "width": 23,
+    "depth": 19,
+    "roofY": 24.33
+  },
+  {
+    "lot": 26,
+    "source": "building-b.glb",
+    "x": -102,
+    "z": -78,
+    "yaw": 0,
+    "width": 19,
+    "depth": 14,
+    "roofY": 22.33
+  },
+  {
+    "lot": 27,
+    "source": "building-skyscraper-e.glb",
+    "x": -39,
+    "z": -93,
+    "yaw": 3.141592653589793,
+    "width": 23,
+    "depth": 13,
+    "roofY": 30.33
+  },
+  {
+    "lot": 28,
+    "source": "building-skyscraper-d.glb",
+    "x": 28,
+    "z": -91,
+    "yaw": 3.141592653589793,
+    "width": 24,
+    "depth": 13,
+    "roofY": 39.33
+  },
+  {
+    "lot": 29,
+    "source": "building-skyscraper-a.glb",
+    "x": 49,
+    "z": -91,
+    "yaw": 1.5707963267948966,
+    "width": 11,
+    "depth": 11,
+    "roofY": 20.33
+  },
+  {
+    "lot": 30,
+    "source": "building-c.glb",
+    "x": -153,
+    "z": 81,
+    "yaw": 1.5707963267948966,
+    "width": 26,
+    "depth": 17,
+    "roofY": 17.33
+  },
+  {
+    "lot": 31,
+    "source": "building-skyscraper-a.glb",
+    "x": -106,
+    "z": 85,
+    "yaw": -1.5707963267948966,
+    "width": 22,
+    "depth": 19,
+    "roofY": 26.33
+  },
+  {
+    "lot": 32,
+    "source": "building-j.glb",
+    "x": -34,
+    "z": 84,
+    "yaw": 0,
+    "width": 26,
+    "depth": 17,
+    "roofY": 18.33
+  },
+  {
+    "lot": 33,
+    "source": "building-j.glb",
+    "x": 49,
+    "z": 85,
+    "yaw": 1.5707963267948966,
+    "width": 11,
+    "depth": 17,
+    "roofY": 13.33
+  },
+  {
+    "lot": 34,
+    "source": "building-e.glb",
+    "x": -352,
+    "z": -32,
+    "yaw": 3.141592653589793,
+    "width": 35,
+    "depth": 12,
+    "roofY": 11.33
+  },
+  {
+    "lot": 35,
+    "source": "building-k.glb",
+    "x": -349,
+    "z": -16,
+    "yaw": 0,
+    "width": 27,
+    "depth": 9,
+    "roofY": 9.33
+  },
+  {
+    "lot": 36,
+    "source": "building-e.glb",
+    "x": -288,
+    "z": 78,
+    "yaw": 3.141592653589793,
+    "width": 33,
+    "depth": 17,
+    "roofY": 11.33
+  },
+  {
+    "lot": 37,
+    "source": "building-k.glb",
+    "x": -280,
+    "z": 94,
+    "yaw": 0,
+    "width": 22,
+    "depth": 8,
+    "roofY": 8.33
+  },
+  {
+    "lot": 38,
+    "source": "building-j.glb",
+    "x": -291,
+    "z": -143,
+    "yaw": 3.141592653589793,
+    "width": 28,
+    "depth": 15,
+    "roofY": 20.33
+  },
+  {
+    "lot": 39,
+    "source": "building-f.glb",
+    "x": -282,
+    "z": -125,
+    "yaw": 0,
+    "width": 14,
+    "depth": 9,
+    "roofY": 16.33
+  },
+  {
+    "lot": 40,
+    "source": "building-j.glb",
+    "x": -160,
+    "z": -137,
+    "yaw": 0,
+    "width": 28,
+    "depth": 17,
+    "roofY": 16.33
+  },
+  {
+    "lot": 41,
+    "source": "building-skyscraper-a.glb",
+    "x": -31,
+    "z": -138,
+    "yaw": 3.141592653589793,
+    "width": 31,
+    "depth": 18,
+    "roofY": 32.33
+  },
+  {
+    "lot": 42,
+    "source": "building-skyscraper-c.glb",
+    "x": 21,
+    "z": -196,
+    "yaw": -1.5707963267948966,
+    "width": 18,
+    "depth": 20,
+    "roofY": 35.33
+  },
+  {
+    "lot": 43,
+    "source": "building-skyscraper-c.glb",
+    "x": 44,
+    "z": -193,
+    "yaw": 1.5707963267948966,
+    "width": 14,
+    "depth": 15,
+    "roofY": 25.33
+  },
+  {
+    "lot": 44,
+    "source": "building-c.glb",
+    "x": -346,
+    "z": 138,
+    "yaw": 1.5707963267948966,
+    "width": 29,
+    "depth": 19,
+    "roofY": 10.33
+  },
+  {
+    "lot": 45,
+    "source": "building-e.glb",
+    "x": -222,
+    "z": 139,
+    "yaw": 0,
+    "width": 31,
+    "depth": 17,
+    "roofY": 17.33
+  },
+  {
+    "lot": 46,
+    "source": "building-skyscraper-a.glb",
+    "x": -29,
+    "z": 138,
+    "yaw": 0,
+    "width": 30,
+    "depth": 19,
+    "roofY": 24.33
+  },
+  {
+    "lot": 47,
+    "source": "building-n.glb",
+    "x": 20,
+    "z": 189,
+    "yaw": -1.5707963267948966,
+    "width": 18,
+    "depth": 17,
+    "roofY": 15.33
+  },
+  {
+    "lot": 48,
+    "source": "building-i.glb",
+    "x": 45,
+    "z": 199,
+    "yaw": 1.5707963267948966,
+    "width": 16,
+    "depth": 15,
+    "roofY": 12.33
+  }
+]

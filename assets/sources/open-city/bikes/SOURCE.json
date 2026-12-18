@@ -1,0 +1,24 @@
+[
+  {
+    "model": "red-sport-bike-motorcycle",
+    "creator": "Mint",
+    "page": "https://mint.gg/free-3d-models/red-sport-bike-motorcycle",
+    "download": "https://cdn.mint.gg/owned-artifacts/48dcb180b97462fec4e9a51c884990440844c024421dfd7218c404ab3150a8ee",
+    "license": "CC0-1.0",
+    "licenseEvidence": "The model page dedicates the geometry and embedded textures to CC0 1.0.",
+    "sha256": "58bf70117e5826e846770b45d4802a38106cf319bcbc045d3d918d5a3ed6653d",
+    "bytes": 2351124,
+    "note": "Ready-made library download. No paid generation was used."
+  },
+  {
+    "model": "blue-sport-bike-motorcycle",
+    "creator": "Mint",
+    "page": "https://mint.gg/free-3d-models/blue-sport-bike-motorcycle",
+    "download": "https://cdn.mint.gg/owned-artifacts/c62db39976cd79e537ecdf6b3fce45a1962b745bfde63c0c7798c9033be2aa16",
+    "license": "CC0-1.0",
+    "licenseEvidence": "The model page dedicates the geometry and embedded textures to CC0 1.0.",
+    "sha256": "d895a2519d24cba8bff5a01d4affdb2efdac941e02e42c7a9dcd3dbc382edd4c",
+    "bytes": 2427304,
+    "note": "Ready-made library download. No paid generation was used."
+  }
+]

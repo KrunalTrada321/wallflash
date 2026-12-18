@@ -1,0 +1,8 @@
+Red Sport Bike Motorcycle and Blue Sport Bike Motorcycle
+Creator: Mint (mint.gg)
+License: CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The source pages listed in SOURCE.json dedicate these models and their
+embedded textures to CC0 1.0. SOURCE.json records the public model URLs,
+download URLs and SHA-256 hashes.

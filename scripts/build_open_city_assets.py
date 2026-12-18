@@ -804,8 +804,15 @@ def add_character_actions(name):
     names = {clip["name"] for clip in scene["animations"]}
     expected = {"OpenCity_BoxJab", "OpenCity_BoxCross", "OpenCity_BoxGuard", "OpenCity_Down"}
     expected |= {"OpenCity_Aim", "OpenCity_RifleFire", "OpenCity_Fly"} if name == "hero" else {"OpenCity_Talk", "OpenCity_Punch"}
-    if expected <= names:
+    expected |= {"OpenCity_HitReact", "OpenCity_BoxGuardUpper", "OpenCity_BoxJabUpper", "OpenCity_BoxCrossUpper"}
+    extras = scene.setdefault("extras", {})
+    if expected <= names and extras.get("wallflashCombatRevision", 0) >= 3:
         return
+    replace = {"OpenCity_BoxGuard", "OpenCity_BoxJab", "OpenCity_BoxCross", "OpenCity_HitReact",
+               "OpenCity_BoxGuardUpper", "OpenCity_BoxJabUpper", "OpenCity_BoxCrossUpper"}
+    scene["animations"] = [clip for clip in scene["animations"] if clip["name"] not in replace]
+    names -= replace
+    extras["wallflashCombatRevision"] = 3
     data = bytearray(asset[28 + json_length:])
     nodes = scene["nodes"]
     index_by_name = {node.get("name"): index for index, node in enumerate(nodes)}
@@ -850,29 +857,29 @@ def add_character_actions(name):
         a, b = rotate(old, (0, 1, 0)), unit(direction)
         return unit(multiply(unit((*cross(a, b), 1 + dot(a, b))), old))
 
-    def world(index):
+    def world(index, pose=None):
         if index not in parents:
             parent_position, parent_rotation, parent_scale = (0, 0, 0), (0, 0, 0, 1), 1
         else:
-            parent_position, parent_rotation, parent_scale = world(parents[index])
+            parent_position, parent_rotation, parent_scale = world(parents[index], pose)
         node = nodes[index]
-        rotation = rest.get((index, "rotation"), node.get("rotation", (0, 0, 0, 1)))
+        rotation = (pose or {}).get(index, rest.get((index, "rotation"), node.get("rotation", (0, 0, 0, 1))))
         translation = rest.get((index, "translation"), node.get("translation", (0, 0, 0)))
         scale = rest.get((index, "scale"), node.get("scale", (1, 1, 1)))[0]
         return (add(parent_position, rotate(parent_rotation, scaled(translation, parent_scale))),
                 multiply(parent_rotation, rotation), parent_scale * scale)
 
-    def arm_pose(side, hand, elbow_hint):
+    def arm_pose(side, hand, elbow_hint, pose=None):
         upper = index_by_name["UpperArm." + side]
         lower = index_by_name["LowerArm." + side]
         palm = index_by_name["Palm." + side]
-        origin, upper_rotation, scale = world(upper)
-        _, lower_rotation, _ = world(lower)
-        _, shoulder_rotation, _ = world(parents[upper])
+        origin, upper_rotation, scale = world(upper, pose)
+        _, lower_rotation, _ = world(lower, pose)
+        _, shoulder_rotation, _ = world(parents[upper], pose)
         reach = add(hand, scaled(origin, -1))
         arm_length = math.hypot(*nodes[lower]["translation"]) * scale
         forearm = math.hypot(*nodes[palm]["translation"]) * scale
-        distance = max(abs(arm_length - forearm) + 0.002, min(arm_length + forearm - 0.002, math.hypot(*reach)))
+        distance = max(abs(arm_length - forearm) + 0.002, min(arm_length + forearm - 0.018, math.hypot(*reach)))
         direction = unit(reach)
         along = (arm_length ** 2 - forearm ** 2 + distance ** 2) / (2 * distance)
         outward = unit(add(elbow_hint, scaled(direction, -dot(elbow_hint, direction))))
@@ -892,12 +899,15 @@ def add_character_actions(name):
         scene["accessors"].append(item)
         return len(scene["accessors"]) - 1
 
-    def clip(label, times, frames):
+    def clip(label, times, frames, upper_only=False):
         if "OpenCity_" + label in names:
             return
         time = accessor(times, 1, time=True)
         channels, samplers = [], []
         for joint in frames[0]:
+            joint_name = nodes[joint].get("name", "")
+            if upper_only and (joint_name in {"Bone", "Body", "Hips"} or "Leg" in joint_name or "Foot" in joint_name or "Toe" in joint_name):
+                continue
             channels.append({"sampler": len(samplers), "target": {"node": joint, "path": "rotation"}})
             values = []
             for frame in frames:
@@ -915,19 +925,40 @@ def add_character_actions(name):
         base = rest_rotations.get(index, nodes[index].get("rotation", (0, 0, 0, 1)))
         return {index: multiply(base, (*scaled(axis, math.sin(angle / 2)), math.cos(angle / 2)))}
 
-    def boxing(side, extension, twist):
-        left = extension if side == "L" else 0
-        right = extension if side == "R" else 0
-        return {**rest_rotations,
-                **arm_pose("L", (0.19 - left * 0.17, shoulder_y + 0.025, 0.22 + left * 0.46), (0.8, -1, 0)),
-                **arm_pose("R", (-0.20 + right * 0.17, shoulder_y - 0.03, 0.18 + right * 0.48), (-0.8, -1, 0)),
-                torso: multiply(rest_rotations[torso], (0, math.sin(twist / 2), 0, math.cos(twist / 2)))}
+    def boxing(side, extension, twist, load=0):
+        # Solve both arms after the chest and hips turn. The rear fist stays up.
+        pose = {**rest_rotations, **bend("Hips", twist * 0.35, (0, 1, 0)),
+                **bend("Torso", twist, (0, 1, 0)), **bend("Head", -twist * 0.40, (0, 1, 0)),
+                **bend("UpperLeg.L", -0.055 - load * 0.05), **bend("LowerLeg.L", 0.11 + load * 0.08),
+                **bend("UpperLeg.R", 0.035 + load * 0.035), **bend("LowerLeg.R", 0.09 + load * 0.06)}
+        for hand_side, sign in (("L", 1), ("R", -1)):
+            reach = extension if hand_side == side else 0
+            # Head-height guard, close elbows, an almost straight arm at contact.
+            hand = (sign * (0.17 - reach * 0.085), shoulder_y + 0.10 - reach * 0.075,
+                    0.22 + reach * 0.40)
+            pose.update(arm_pose(hand_side, hand, (sign * 0.75, -1.0, 0.15), pose))
+            for joint, angle in (("MiddleHand.", 0.54), ("Fingers.", 1.05), ("Thumb1.", 0.22), ("Thumb2.", 0.42)):
+                if joint + hand_side in index_by_name:
+                    pose.update(bend(joint + hand_side, angle))
+        return pose
 
-    guard = boxing("L", 0, -0.12)
-    clip("BoxGuard", [0, 0.36, 0.72], [guard, boxing("L", 0.05, -0.03), guard])
-    for side, label, twist in (("L", "BoxJab", 0.28), ("R", "BoxCross", -0.48)):
-        clip(label, [0, 0.12, 0.31, 0.40, 0.64], [guard, boxing(side, -0.20, -twist * 0.54),
-            boxing(side, 1, twist), boxing(side, 0.58, twist * 0.64), guard])
+    guard = boxing("L", 0, -0.10)
+    guard_frames = [guard, boxing("L", 0.025, -0.065), guard]
+    clip("BoxGuard", [0, 0.42, 0.84], guard_frames)
+    clip("BoxGuardUpper", [0, 0.42, 0.84], guard_frames, upper_only=True)
+    # Both clips last 0.56 s; the extended fist makes contact at 0.20 s.
+    # Anticipation, extension, follow-through and recovery use separate keyframes.
+    for side, label, turn in (("L", "BoxJab", 0.23), ("R", "BoxCross", -0.40)):
+        times = [0, 0.065, 0.13, 0.20, 0.245, 0.33, 0.44, 0.56]
+        poses = [guard, boxing(side, -0.06, -turn * 0.30, 0.4),
+                 boxing(side, 0.35, turn * 0.18, 0.25), boxing(side, 1, turn, 0.05),
+                 boxing(side, 0.94, turn * 1.05), boxing(side, 0.42, turn * 0.4),
+                 boxing(side, 0.08, -0.08), guard]
+        clip(label, times, poses)
+        clip(label + "Upper", times, poses, upper_only=True)
+    react = {**guard, **bend("Torso", -0.12), **bend("Head", -0.19),
+             **bend("UpperLeg.L", -0.09), **bend("LowerLeg.L", 0.18)}
+    clip("HitReact", [0, 0.055, 0.13, 0.22, 0.32], [guard, react, react, boxing("L", 0, -0.04), guard])
     down = {**rest_rotations,
             **arm_pose("L", (0.48, shoulder_y - 0.29, 0.10), (0.8, -0.4, 0)),
             **arm_pose("R", (-0.34, shoulder_y - 0.43, 0.13), (-0.8, 0, 0.5)),
@@ -1349,6 +1380,6 @@ if __name__ == "__main__":
     make_flight_cape().write("flight_cape", unlit=True, output=SCENE_MODELS)
     for character in ("hero", "courier", "runner"):
         add_character_actions(character)
-    make_cover(city)
+    make_cover(make_city(include_buildings=True))
     make_sounds()
     shutil.copyfile(OUT / "CREDITS.md", RUNTIME / "CREDITS.md")

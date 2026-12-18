@@ -60,7 +60,7 @@ import {animationInView, frameDelta, selectCrowd} from './runtime';
 import {useCityPerformance} from './performance';
 import CrowdModels, {CROWD_MODEL_COUNT, CROWD_COPIES, CROWD_CAPACITY, VISIBLE_CROWD_LIMIT} from './CrowdModels';
 import {
-  attackPeople, COUNTER_LENGTH, createPeople, createTraffic, KNOCKDOWN_SECONDS, PUBLIC_BIKES, PUBLIC_HELICOPTER_INDEX, TRAFFIC_COUNT, TRAFFIC_ENTITY_COUNT,
+  attackPeople, COUNTER_LENGTH, PUNCH_CONTACT, createPeople, createTraffic, KNOCKDOWN_SECONDS, PUBLIC_BIKES, PUBLIC_HELICOPTER_INDEX, TRAFFIC_COUNT, TRAFFIC_ENTITY_COUNT,
   updatePerson, updateTraffic, weaponInfo, type StreetAction, type Weapon,
 } from './streetLife';
 
@@ -86,7 +86,7 @@ const BOAT_MODEL = {uri: 'open-city/dispatch_boat.glb'};
 const HELICOPTER_MODEL = {uri: 'open-city/dispatch_helicopter.glb'};
 const ROTOR_MODEL = {uri: 'open-city/helicopter_rotor.glb'};
 const RIPPLE_MODEL = {uri: 'open-city/ripple.glb'};
-const BIKE_MODEL = {uri: 'open-city/player_bikes_placeholder.glb'};
+const BIKE_MODEL = {uri: 'open-city/player_bikes.glb'};
 const VERTICAL: [number, number, number] = [0, 1, 0];
 const AXLE: Float3 = [1, 0, 0];
 const FORWARD: Float3 = [0, 0, 1];
@@ -216,7 +216,7 @@ function interpolateAngle(from: number, to: number, amount: number) {
 
 type Actor = {entity: Entity; animator: ReturnType<FilamentInstance['createAnimator']>; idle: number; walk: number; run: number;
   walkDuration: number; runDuration: number; jump: number; jumpDuration: number; punch: number; punchDuration: number;
-  jab: number; cross: number; guard: number; down: number; fly: number;
+  jab: number; cross: number; guard: number; down: number; fly: number; recoil: number; jabUpper: number; crossUpper: number; guardUpper: number;
   talk: number; aim: number; fire: number; fireDuration: number};
 
 function actor(instance: FilamentInstance, names: NameComponentManager): Actor {
@@ -229,7 +229,8 @@ function actor(instance: FilamentInstance, names: NameComponentManager): Actor {
   let talk = -1;
   let aim = -1;
   let fire = -1;
-  let jab = -1, cross = -1, guard = -1, down = -1, fly = -1;
+  let jab = -1, cross = -1, guard = -1, down = -1, fly = -1, recoil = -1;
+  let jabUpper = -1, crossUpper = -1, guardUpper = -1;
   for (let i = 0; i < animator.getAnimationCount(); i += 1) {
     const name = animator.getAnimationName(i);
     if (name.endsWith('_Idle')) idle = i;
@@ -245,18 +246,23 @@ function actor(instance: FilamentInstance, names: NameComponentManager): Actor {
     if (name.endsWith('_BoxGuard')) guard = i;
     if (name.endsWith('_Down')) down = i;
     if (name.endsWith('_Fly')) fly = i;
+    if (name.endsWith('_HitReact')) recoil = i;
+    if (name.endsWith('_BoxJabUpper')) jabUpper = i;
+    if (name.endsWith('_BoxCrossUpper')) crossUpper = i;
+    if (name.endsWith('_BoxGuardUpper')) guardUpper = i;
   }
   return {entity: instance.getRoot(), animator, idle, walk, run, jump: jumpClip, punch, talk, aim, fire,
-    jab, cross, guard, down, fly,
+    jab, cross, guard, down, fly, recoil, jabUpper, crossUpper, guardUpper,
     fireDuration: fire >= 0 ? animator.getAnimationDuration(fire) : 0,
     jumpDuration: jumpClip >= 0 ? animator.getAnimationDuration(jumpClip) : 0,
     punchDuration: punch >= 0 ? animator.getAnimationDuration(punch) : 0,
     walkDuration: animator.getAnimationDuration(walk), runDuration: animator.getAnimationDuration(run)};
 }
 
-function animate(actorData: Actor, clip: number, time: number) {
+function animate(actorData: Actor, clip: number, time: number, overlay = -1) {
   'worklet';
   actorData.animator.applyAnimation(clip, time);
+  if (overlay >= 0) actorData.animator.applyAnimation(overlay, time);
   actorData.animator.updateBoneMatrices();
 }
 
@@ -321,6 +327,9 @@ function createDrawState(world: World) {
     handledAction: 0,
     handledTrigger: 0,
     punchTime: 0,
+    attackBuffer: 0,
+    meleeImpactIn: 0,
+    punchYaw: world.heroYaw,
     leftPunch: false,
     boxingTime: 0,
     jumpTime: 0,
@@ -624,6 +633,10 @@ function SceneContent(props: SceneProps) {
     previous.healDelay = Math.max(0, previous.healDelay - dt);
     if (previous.healDelay === 0) previous.health = Math.min(200, previous.health + 12 * dt);
     previous.time += dt;
+    previous.attackBuffer = Math.max(0, previous.attackBuffer - dt);
+    const meleeBefore = previous.meleeImpactIn;
+    previous.meleeImpactIn = Math.max(0, previous.meleeImpactIn - dt);
+    const meleeImpactDue = meleeBefore > 0 && previous.meleeImpactIn === 0;
     previous.attackCooldown = Math.max(0, previous.attackCooldown - dt);
     previous.hitTime = Math.max(0, previous.hitTime - dt);
     previous.knockdownTime = Math.max(0, previous.knockdownTime - dt);
@@ -745,22 +758,29 @@ function SceneContent(props: SceneProps) {
     const wantsFire = triggerState.held || triggerState.id !== previous.handledTrigger;
     if (wantsFire) previous.handledTrigger = triggerState.id;
     const weapon = equippedWeapon.value;
-    const attack = newAction && action.kind === 'attack' && action.weapon === weapon || weapon === 'gun' && wantsFire;
-    if (attack && world.walking && !world.swimming && !wasInsideMall && previous.attackCooldown <= 0) {
+    if (newAction && action.kind === 'attack' && weapon === 'fists' && action.weapon === 'fists') previous.attackBuffer = 0.18;
+    const attack = weapon === 'fists' ? previous.attackBuffer > 0 : wantsFire || newAction && action.kind === 'attack' && action.weapon === weapon;
+    const canFight = world.walking && !world.swimming && !wasInsideMall && world.lift < 0.4 && previous.hurtTime <= 0.21;
+    if (attack && world.walking && !world.swimming && !wasInsideMall && previous.attackCooldown <= 0 &&
+      (weapon === 'gun' || canFight)) {
       const fists = weapon === 'fists';
       const yaw = fists ? world.heroYaw : world.walkingYaw + orbitAngle;
       const shotPitch = fists ? 0 : Math.max(-0.75, Math.min(0.75, previous.cameraPitch * 0.84));
-      const strike = attackPeople(people, weapon, world.heroX, world.heroZ, yaw, shotPitch, world.lift);
+      // Aim a punch now, but resolve its damage when the extended fist arrives.
+      const strike = attackPeople(people, weapon, world.heroX, world.heroZ, yaw, shotPitch, world.lift, !fists);
       world.heroYaw = strike.yaw;
       previous.attackCooldown = weaponInfo[weapon].cooldown;
-      previous.punchTime = fists ? 0.38 : 0;
+      previous.punchTime = fists ? COUNTER_LENGTH : 0;
+      previous.attackBuffer = 0;
       if (fists) {
         previous.leftPunch = !previous.leftPunch;
-        previous.boxingTime = 2.2;
+        previous.punchYaw = strike.yaw;
+        previous.meleeImpactIn = PUNCH_CONTACT;
+        previous.boxingTime = 3;
       }
-      if (strike.hit) previous.hitTime = 0.24;
-      if (strike.downed) previous.knockdownTime = 0.36;
-      previous.streetSound = fists ? strike.hit ? 'punch' : 'swing' : 'gun';
+      if (!fists && strike.hit) previous.hitTime = 0.24;
+      if (!fists && strike.downed) previous.knockdownTime = 0.36;
+      previous.streetSound = fists ? 'swing' : 'gun';
       previous.streetSoundId += 1;
       if (!fists) {
         previous.aimKick = weaponInfo.gun.cooldown;
@@ -773,6 +793,16 @@ function SceneContent(props: SceneProps) {
         previous.pulseRange = Math.max(0.1, strike.range - 0.87) / Math.cos(shotPitch);
       }
     }
+    if (meleeImpactDue && canFight && weapon === 'fists') {
+      const strike = attackPeople(people, 'fists', world.heroX, world.heroZ, previous.punchYaw, 0, world.lift);
+      if (strike.hit) {
+        previous.hitTime = 0.24;
+        previous.streetSound = 'punch';
+        previous.streetSoundId += 1;
+      }
+      if (strike.downed) previous.knockdownTime = 0.36;
+    }
+    if (!canFight || weapon !== 'fists') previous.meleeImpactIn = 0;
     previous.trafficTime += dt;
     if (previous.trafficTime >= 1 / 20) {
       const parked = world.trafficReturn;
@@ -792,6 +822,7 @@ function SceneContent(props: SceneProps) {
       previous.roadY = world.roadY + world.roadSuspension;
       previous.roadPitch = world.roadPitch;
       stepWorld(world, input.x, input.y, gas, reverse, orbitAngle, level, continuousRun, steeringInput, world.walking ? previous.jumpHoldTime > 0.22 : lifting, traffic, descend.value > 0, people);
+      if (previous.punchTime > 0 && equippedWeapon.value === 'fists' && world.walking) world.heroYaw = previous.punchYaw;
       previous.frameTime -= SIMULATION_STEP;
     }
     const alpha = previous.frameTime / SIMULATION_STEP;
@@ -1070,8 +1101,11 @@ function SceneContent(props: SceneProps) {
       const jumping = !flying && !world.swimming && world.lift > 0 && world.verticalSpeed !== 0 && hero.jump >= 0;
       const strikeClip = (previous.leftPunch ? hero.jab : hero.cross) >= 0 ? (previous.leftPunch ? hero.jab : hero.cross) : hero.punch;
       const punching = previous.punchTime > 0 && strikeClip >= 0 && !flying;
+      const upperStrike = previous.leftPunch ? hero.jabUpper : hero.crossUpper;
+      const movingPunch = punching && moving && upperStrike >= 0;
       const guarded = equippedWeapon.value === 'fists' && previous.boxingTime > 0 && hero.guard >= 0;
-      const clip = flying && hero.fly >= 0 ? hero.fly : jumping ? hero.jump : punching ? strikeClip : world.swimming && moving ? hero.run :
+      const reacting = previous.hurtTime > 0.21 && hero.recoil >= 0 && !flying && !world.swimming && !jumping;
+      const clip = reacting ? hero.recoil : flying && hero.fly >= 0 ? hero.fly : jumping ? hero.jump : punching && !movingPunch ? strikeClip : world.swimming && moving ? hero.run :
         !moving ? guarded ? hero.guard : hero.idle : sprintBlend > 0 ? hero.run : hero.walk;
       if (clip !== previous.heroClip) {
         previous.previousClip = previous.heroClip;
@@ -1081,22 +1115,27 @@ function SceneContent(props: SceneProps) {
         previous.heroBlend = previous.previousClip < 0 || (clip === hero.run && previous.previousClip === hero.walk) ||
           (clip === hero.walk && previous.previousClip === hero.run) ? 1 : 0;
       }
-      if (flying) previous.heroClipTime += dt;
+      if (reacting) previous.heroClipTime = Math.min(0.319, (0.55 - previous.hurtTime) / 0.34 * 0.32);
+      else if (flying) previous.heroClipTime += dt;
       else if (jumping) previous.heroClipTime = Math.min(hero.jumpDuration * 0.99, (1 - previous.jumpTime) * hero.jumpDuration);
-      else if (punching) {
+      else if (punching && !movingPunch) {
         const duration = strikeClip === hero.punch ? hero.punchDuration : COUNTER_LENGTH;
-        previous.heroClipTime = Math.min(duration * 0.99, (1 - previous.punchTime / 0.38) * duration);
+        previous.heroClipTime = Math.min(duration * 0.99, (1 - previous.punchTime / COUNTER_LENGTH) * duration);
       }
       else if (world.swimming) previous.heroClipTime += dt * 0.85;
       else if (moving) previous.heroClipTime = world.gait * 0.5 * (clip === hero.run ? hero.runDuration : hero.walkDuration);
       else previous.heroClipTime += dt;
       hero.animator.applyAnimation(clip, previous.heroClipTime);
       if (previous.heroBlend < 1) {
-        previous.heroBlend = Math.min(1, previous.heroBlend + dt / 0.18);
+        previous.heroBlend = Math.min(1, previous.heroBlend + dt / (punching || reacting ? 0.065 : guarded ? 0.10 : 0.18));
         previous.previousClipTime += dt;
         hero.animator.applyCrossFade(previous.previousClip, previous.previousClipTime, previous.heroBlend);
-      } else if (!world.swimming && !punching && !jumping && !flying && sprintBlend > 0 && sprintBlend < 1) {
+      } else if (!world.swimming && !reacting && !punching && !jumping && !flying && sprintBlend > 0 && sprintBlend < 1) {
         hero.animator.applyCrossFade(hero.walk, world.gait * 0.5 * hero.walkDuration, sprintBlend);
+      }
+      if (!reacting && !jumping && !flying && !world.swimming) {
+        if (movingPunch) hero.animator.applyAnimation(upperStrike, Math.min(COUNTER_LENGTH * 0.999, COUNTER_LENGTH - previous.punchTime));
+        else if (guarded && moving && hero.guardUpper >= 0) hero.animator.applyAnimation(hero.guardUpper, previous.time);
       }
       if (drawnWeapon === 'gun' && hero.aim >= 0) {
         const firing = previous.aimKick > 0 && hero.fire >= 0;
@@ -1148,6 +1187,8 @@ function SceneContent(props: SceneProps) {
         if (hitPlayer && previous.hurtTime === 0) {
           previous.health = Math.max(0, previous.health - 14);
           previous.hurtTime = 0.55;
+          previous.meleeImpactIn = 0;
+          previous.punchTime = 0;
           previous.healDelay = 6;
           previous.streetSound = 'punch';
           previous.streetSoundId += 1;
@@ -1188,7 +1229,7 @@ function SceneContent(props: SceneProps) {
               -fall * 1.48, fall * 0.22);
             continue;
           }
-          if (pose.recoil > 0) setTiltedPose(transformManager, previous.position, person.entity, pose.x, floor, pose.z, pose.yaw, -pose.recoil * 1.25);
+          if (pose.recoil > 0) setTiltedPose(transformManager, previous.position, person.entity, pose.x, floor, pose.z, pose.yaw, -pose.recoil * 0.22);
           else setPose(transformManager, previous.position, person.entity, pose.x, floor, pose.z, pose.yaw);
         }
       } finally {
@@ -1257,7 +1298,9 @@ function SceneContent(props: SceneProps) {
       // Use this frame's camera so turning around immediately refreshes frozen bones.
       const inView = animationInView(pose.x, previous.peopleRenderY[slot],
         pose.z, previous.cameraEye, previous.cameraTarget);
-      const needsAnimation = inView && (updatePeople || !previous.peopleAnimated[slot]);
+      const dx = pose.x - focusX, dz = pose.z - focusZ;
+      const fightingNearby = dx * dx + dz * dz < 144 && (pose.defend > 0 || pose.windup > 0 || pose.recoil > 0);
+      const needsAnimation = inView && (updatePeople || fightingNearby || !previous.peopleAnimated[slot]);
       previous.peopleAnimated[slot] = inView;
       if (!needsAnimation) continue;
       const talking = !pose.moving && !pose.defend && !pose.recoil && pose.speaker && person.talk >= 0;
@@ -1266,10 +1309,12 @@ function SceneContent(props: SceneProps) {
       if ((pose.impact.time > 0 || pose.health <= 0) && person.down >= 0) {
         animate(person, person.down, pose.impact.time > 0 ? Math.min(0.54, (1.25 - pose.impact.time) * 1.6) :
           Math.min(0.54, KNOCKDOWN_SECONDS - pose.down));
+      } else if (pose.recoil > 0 && person.recoil >= 0) {
+        animate(person, person.recoil, Math.min(0.319, 0.32 - pose.recoil + previous.peopleTime));
       } else if (pose.windup > 0 && (strike >= 0 || person.punch >= 0)) {
         animate(person, strike >= 0 ? strike : person.punch,
-          (1 - pose.windup / COUNTER_LENGTH) * (strike >= 0 ? COUNTER_LENGTH : person.punchDuration));
-      } else animate(person, clip, pose.health <= 0 ? 0.3 : previous.time * (pose.running ? 0.95 : pose.moving ? 0.78 : 1) + 0.27 * index);
+          Math.min(0.999, 1 - Math.max(0, pose.windup - previous.peopleTime) / COUNTER_LENGTH) * (strike >= 0 ? COUNTER_LENGTH : person.punchDuration));
+      } else animate(person, clip, pose.health <= 0 ? 0.3 : previous.time * (pose.running ? 0.95 : pose.moving ? 0.78 : 1) + 0.27 * index, pose.moving && pose.defend > 0 ? person.guardUpper : -1);
     }
 
     previous.hudTime += dt;

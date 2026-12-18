@@ -8,10 +8,11 @@ export type Weapon = 'fists' | 'gun';
 export type StreetAction = {id: number; kind: 'jump' | 'attack' | 'rest'; weapon: Weapon};
 export const WEAPONS: readonly Weapon[] = ['fists', 'gun'];
 export const KNOCKDOWN_SECONDS = 3.25;
-export const COUNTER_LENGTH = 0.64;
-const COUNTER_IMPACT = 0.33;
+export const COUNTER_LENGTH = 0.56;
+export const PUNCH_CONTACT = 0.20;
+const COUNTER_IMPACT = COUNTER_LENGTH - PUNCH_CONTACT;
 export const weaponInfo = {
-  fists: {label: 'Fists', range: 2.15, cone: 0.58, cooldown: 0.32, damage: 0.60},
+  fists: {label: 'Fists', range: 1.45, cone: 0.70, cooldown: COUNTER_LENGTH, damage: 0.60},
   gun: {label: 'AK Rifle', range: 34, cone: 0.992, cooldown: 0.115, damage: 0.48},
 };
 
@@ -86,13 +87,16 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
   let speed = 1.5;
   if (fighting) {
     if (person.windup > 0) {
+      person.moving = false;
+      person.running = false;
       const before = person.windup;
       person.windup = Math.max(0, before - dt);
       if (person.windup === 0) person.recovery = person.leftPunch ? 0.19 : 0.37;
-      return before > COUNTER_IMPACT && person.windup <= COUNTER_IMPACT && mayCounter && distance < 1.8 &&
+      return before > COUNTER_IMPACT && person.windup <= COUNTER_IMPACT && mayCounter && distance < 1.5 &&
+        (Math.sin(person.yaw) * dx + Math.cos(person.yaw) * dz) / Math.max(0.01, distance) > 0.65 &&
         freeSpace((person.x + playerX) / 2, (person.z + playerZ) / 2, 0.14);
     }
-    if (distance <= 1.53) {
+    if (distance <= 1.23) {
       // Circle between strikes so opponents do not stand motionless in melee.
       const side = index % 2 ? 1 : -1;
       const sidestep = person.recovery > 0 && distance > 0.8 ? dt * 1.22 * side / distance : 0;
@@ -108,8 +112,8 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
       }
       return false;
     }
-    targetX += dx * Math.max(0, distance - 1.22) / distance;
-    targetZ += dz * Math.max(0, distance - 1.22) / distance;
+    targetX += dx * Math.max(0, distance - 1.08) / distance;
+    targetZ += dz * Math.max(0, distance - 1.08) / distance;
     speed = 3.2;
   } else if (person.group !== undefined) {
     const spot = pedestrianPose(index, worldTime);
@@ -162,7 +166,7 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
   return false;
 }
 
-export function attackPeople(people: Person[], weapon: Weapon, x: number, z: number, yaw: number, pitch = 0, height = 0) {
+export function attackPeople(people: Person[], weapon: Weapon, x: number, z: number, yaw: number, pitch = 0, height = 0, applyDamage = true) {
   'worklet';
   const info = weaponInfo[weapon];
   const fx = Math.sin(yaw);
@@ -209,6 +213,7 @@ export function attackPeople(people: Person[], weapon: Weapon, x: number, z: num
   }
   for (const index of candidates) {
     const person = people[index];
+    if (!applyDamage) continue;
     person.yaw = Math.atan2(x - person.x, z - person.z);
     person.health = Math.max(0, person.health - info.damage);
     if (person.health === 0) {
@@ -219,7 +224,7 @@ export function attackPeople(people: Person[], weapon: Weapon, x: number, z: num
       person.defend = 0;
       downed = true;
     } else {
-      person.recoil = weapon === 'fists' ? 0.25 : 0.31;
+      person.recoil = 0.32;
       person.windup = 0;
       person.defend = 9;
     }

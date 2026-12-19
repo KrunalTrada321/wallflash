@@ -8,7 +8,6 @@ import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
-import kotlin.math.abs
 
 class OpenCityPerformanceModule(private val context: ReactApplicationContext) :
     ReactContextBaseJavaModule(context), LifecycleEventListener {
@@ -43,18 +42,19 @@ class OpenCityPerformanceModule(private val context: ReactApplicationContext) :
         previousDisplayMode = attributes.preferredDisplayModeId
         appliedWindow = window
 
-        // Ask for a supported 60 Hz rate, keeping the current display resolution.
-        // The OS can override this preference for battery or thermal reasons.
+        // Leave the system's chosen refresh rate alone when it can already deliver 60 Hz or more.
         val display = activity.windowManager.defaultDisplay
         val currentMode = display.mode
-        val target = display.supportedModes.firstOrNull {
-            it.physicalWidth == currentMode.physicalWidth &&
-                it.physicalHeight == currentMode.physicalHeight && abs(it.refreshRate - 60f) < 1f
-        }
-        if (target != null) {
-            attributes.preferredDisplayModeId = 0
-            attributes.preferredRefreshRate = target.refreshRate
-            window.attributes = attributes
+        if (currentMode.refreshRate < 59f) {
+            val target = display.supportedModes.filter {
+                it.physicalWidth == currentMode.physicalWidth &&
+                    it.physicalHeight == currentMode.physicalHeight && it.refreshRate >= 59f
+            }.minByOrNull { it.refreshRate }
+            if (target != null) {
+                attributes.preferredDisplayModeId = 0
+                attributes.preferredRefreshRate = target.refreshRate
+                window.attributes = attributes
+            }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

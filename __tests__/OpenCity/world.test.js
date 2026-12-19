@@ -188,15 +188,16 @@ test('people cannot enter vehicles and can escape an existing overlap', () => {
   expect(pointClearOfVehicles(0, 1.5, 0, 1, [car], null)).toBe(true);
 });
 
-test('a walking player stops at a traffic vehicle', () => {
+test.each([false, true])('a player stops at a traffic vehicle with auto-run set to %s', autoRun => {
   const world = createWorld();
   world.heroX = -24;
   world.heroZ = 57.8;
   world.walkingYaw = 0;
   const traffic = [{x: -24, z: 62, yaw: 0, length: 4.56, state: 'parked'}];
-  for (let i = 0; i < 120; i += 1) stepWorld(world, 0, 1, 0, 0, 0, 0, false, 0, false, traffic);
+  for (let i = 0; i < 120; i += 1) stepWorld(world, 0, autoRun ? 0 : 1, 0, 0, 0, 0, autoRun, 0, false, traffic);
   expect(world.heroZ).toBeLessThan(59.4);
   expect(world.heroZ).toBeGreaterThan(57.8);
+  expect(world.heroX).toBe(-24);
 });
 
 test('a driven car stops before a pedestrian', () => {

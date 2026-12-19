@@ -100,7 +100,12 @@ const HELICOPTER_INSTANCES = {instanceCount: 2};
 const TRAFFIC_RIDER_OUTFITS = [OUTFITS.track, OUTFITS.workwear, OUTFITS.racing];
 const HERO_INSTANCES = {instanceCount: 1 + bikeTraffic.filter(bike => bike.route >= 0).length, shouldReleaseSourceData: false};
 const IBL_SOURCE = {uri: 'RNF_default_env_ibl.ktx'};
-const SCENE_RESOLUTION: DynamicResolutionOptions = {enabled: false, minScale: [1, 1], maxScale: [1, 1]};
+const BALANCED_RESOLUTION: DynamicResolutionOptions = {
+  enabled: true, homogeneousScaling: true, minScale: [0.9, 0.9], maxScale: [1, 1],
+};
+const PERFORMANCE_RESOLUTION: DynamicResolutionOptions = {
+  ...BALANCED_RESOLUTION, minScale: [0.85, 0.85],
+};
 let nextSceneId = 0;
 export const CITY_ASSET_COUNT = 22 + CROWD_MODEL_COUNT;
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
@@ -708,13 +713,13 @@ function SceneContent(props: SceneProps) {
     if (resetFrame.value || dt === 0) previous.frameTime = 0;
     resetFrame.value = false;
     // Reduce distant work after sustained slow frames.
-    if (dt > 1 / 40) {
+    if (dt > 1 / 50) {
       previous.slowFrames += dt;
       previous.smoothFrames = 0;
       if (previous.slowFrames > 0.9) previous.reduceDetail = true;
     } else {
       previous.slowFrames = Math.max(0, previous.slowFrames - dt * 0.25);
-      if (dt > 0 && dt <= 1 / 48) previous.smoothFrames += dt;
+      if (dt > 0 && dt <= 1 / 55) previous.smoothFrames += dt;
       else previous.smoothFrames = 0;
       if (previous.smoothFrames > 10) previous.reduceDetail = false;
     }
@@ -899,14 +904,18 @@ function SceneContent(props: SceneProps) {
       if (strike.downed) previous.knockdownTime = 0.36;
     }
     if (!canFight || weapon !== 'fists') previous.meleeImpactIn = 0;
+    const trafficStep = 1 / 20;
     previous.trafficTime += dt;
-    if (previous.trafficTime >= 1 / 20 || previous.firstFrame) {
+    if (previous.trafficTime >= trafficStep || previous.firstFrame) {
       const parked = world.trafficReturn;
-      updateTraffic(traffic, previous.trafficTime, world.walking ? world.heroX : world.carX, world.walking ? world.heroZ : world.carZ,
-        parked ? parked.x : world.carX, parked ? parked.z : world.carZ, world.walking, people[CROSSING_PEDESTRIAN], people, previous.time);
-      previous.trafficTime = 0;
+      while (previous.trafficTime >= trafficStep) {
+        previous.trafficTime -= trafficStep;
+        updateTraffic(traffic, trafficStep, world.walking ? world.heroX : world.carX, world.walking ? world.heroZ : world.carZ,
+          parked ? parked.x : world.carX, parked ? parked.z : world.carZ, world.walking,
+          people[CROSSING_PEDESTRIAN], people, previous.time - previous.trafficTime);
+      }
       for (let group = 0; signalLamps && group < signalLamps.length; group += 1) {
-        const greenAxis = signalGreenAxis(previous.time, group);
+        const greenAxis = signalGreenAxis(previous.time - previous.trafficTime, group);
         if (greenAxis === previous.signalAxes[group]) continue;
         previous.signalAxes[group] = greenAxis;
         for (let axis = 0; axis < signalLamps[group].length; axis += 1) {
@@ -1150,9 +1159,9 @@ function SceneContent(props: SceneProps) {
             previous.trafficRenderZ[index] !== z || previous.trafficRenderYaw[index] !== movingCar.yaw ||
             (rider && previous.trafficRenderLean[index] !== lean) ||
             trainer && previous.trainerAltitude !== height;
-          const ground = changed || trainer ? groundHeight(x, z) : 0;
-          const floor = trainer || index >= FIRST_PUBLIC_PLANE_INDEX ? Math.max(0.18, ground) + height : ground;
           if (changed) {
+            const ground = groundHeight(x, z);
+            const floor = trainer || index >= FIRST_PUBLIC_PLANE_INDEX ? Math.max(0.18, ground) + height : ground;
             if (rider) {
               setTiltedPose(transformManager, previous.position, entity, x, floor + 0.022, z, movingCar.yaw, 0, lean);
               setTiltedPose(transformManager, previous.position, rider, x, movingCar.state === 'moving' ? floor + 0.022 : -120,
@@ -1162,7 +1171,10 @@ function SceneContent(props: SceneProps) {
             previous.trafficRenderX[index] = x;
             previous.trafficRenderZ[index] = z;
             previous.trafficRenderYaw[index] = movingCar.yaw;
-            if (trainer) previous.trainerAltitude = height;
+            if (trainer) {
+              previous.trainerAltitude = height;
+              setPose(transformManager, previous.position, helicopterParts.trainerRotor, x, floor + 1.75, z + 0.11, movingCar.yaw);
+            }
           }
           if (index < TRAFFIC_COUNT && movingCar.speed > 0.3 && !insideMall &&
             range < wheelRange && (range < 16 || farTrafficFrame)) {
@@ -1170,9 +1182,6 @@ function SceneContent(props: SceneProps) {
             for (const wheel of fleetRigs.traffic[index].wheels) {
               transformManager.setEntityRotation(wheel.spin, angle, AXLE, false);
             }
-          }
-          if (index === PUBLIC_HELICOPTER_INDEX && changed) {
-            setPose(transformManager, previous.position, helicopterParts.trainerRotor, x, floor + 1.75, z + 0.11, movingCar.yaw);
           }
         } else if (previous.trafficVisible[index]) {
           transformManager.setEntityPosition(entity, [0, -12, 0], false);
@@ -1617,7 +1626,8 @@ export default function CityScene(props: SceneProps) {
   const performanceMode = props.performanceMode || affectedDevice;
   return (
     <FilamentScene backend={affectedDevice ? 'vulkan' : undefined} shadowing={false} postProcessing
-      screenSpaceRefraction={false} dynamicResolutionOptions={SCENE_RESOLUTION} antiAliasing={performanceMode ? 'none' : 'FXAA'}>
+      screenSpaceRefraction={false} dynamicResolutionOptions={performanceMode ? PERFORMANCE_RESOLUTION : BALANCED_RESOLUTION}
+      antiAliasing={performanceMode ? 'none' : 'FXAA'}>
       <SceneContent {...props} performanceMode={performanceMode} />
     </FilamentScene>
   );

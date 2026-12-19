@@ -21,22 +21,24 @@ const CAR_RADIUS = 1.2;
 const WALK_SPEED = 2.25;
 const RUN_SPEED = 6.2;
 const COLLISION_CELL = 32;
-const collisionGrid: Record<string, typeof city.buildings> = {};
+const collisionGrid: Record<number, Record<number, typeof city.buildings>> = {};
+const noBuildings: typeof city.buildings = [];
 for (const building of city.buildings) {
   const minX = Math.floor((building.x - building.width / 2 - 1.25) / COLLISION_CELL);
   const maxX = Math.floor((building.x + building.width / 2 + 1.25) / COLLISION_CELL);
   const minZ = Math.floor((building.z - building.depth / 2 - 1.25) / COLLISION_CELL);
   const maxZ = Math.floor((building.z + building.depth / 2 + 1.25) / COLLISION_CELL);
   for (let x = minX; x <= maxX; x += 1) {
+    const column = collisionGrid[x] ??= {};
     for (let z = minZ; z <= maxZ; z += 1) {
-      (collisionGrid[`${x}/${z}`] ??= []).push(building);
+      (column[z] ??= []).push(building);
     }
   }
 }
 
 function nearbyBuildings(x: number, z: number) {
   'worklet';
-  return collisionGrid[`${Math.floor(x / COLLISION_CELL)}/${Math.floor(z / COLLISION_CELL)}`];
+  return collisionGrid[Math.floor(x / COLLISION_CELL)]?.[Math.floor(z / COLLISION_CELL)] ?? noBuildings;
 }
 
 export type MissionStatus = 'ready' | 'running' | 'delivered' | 'expired';
@@ -205,7 +207,7 @@ export function freeSpace(x: number, z: number, radius: number, allowWater = fal
     (!isIsland(x + radius, z - radius) || !isIsland(x + radius, z + radius) ||
       x - radius > east && (!isIsland(x - radius, z - radius) || !isIsland(x - radius, z + radius)))) return false;
   const buildings = nearbyBuildings(x, z);
-  for (const building of buildings || []) {
+  for (const building of buildings) {
     if (
       Math.abs(x - building.x) < building.width / 2 + radius &&
       Math.abs(z - building.z) < building.depth / 2 + radius
@@ -213,7 +215,7 @@ export function freeSpace(x: number, z: number, radius: number, allowWater = fal
       return false;
     }
   }
-  if (Math.hypot(x - 28, z - 29) < 3.75 + radius) {
+  if ((x - 28) ** 2 + (z - 29) ** 2 < (3.75 + radius) ** 2) {
     return false;
   }
   if (z > 61 && z < 67 && x > -49 && x < -41 || z > -51 && z < -24 && x > 7 && x < 56) {
@@ -351,7 +353,7 @@ function roofLift(x: number, z: number, elevation: number) {
   'worklet';
   const ground = groundHeight(x, z);
   let roof = ground;
-  for (const building of nearbyBuildings(x, z) || []) {
+  for (const building of nearbyBuildings(x, z)) {
     const top = building.height + 0.33;
     if (top <= elevation + 0.06 && Math.abs(x - building.x) <= building.width / 2 &&
       Math.abs(z - building.z) <= building.depth / 2) roof = Math.max(roof, top);
@@ -437,7 +439,7 @@ export function cameraClearance(x: number, y: number, z: number) {
   if (y < districtMall.floors * districtMall.floorHeight + 0.6 && districtMallWall(x, z, y >= districtMall.floorHeight)) return false;
   if (z >= highlands.north && y < groundHeight(x, z) + 0.25) return false;
   const buildings = nearbyBuildings(x, z);
-  for (const building of buildings || []) {
+  for (const building of buildings) {
     if (
       y < building.height + 0.6 &&
       Math.abs(x - building.x) < building.width / 2 + 0.6 &&
@@ -463,8 +465,8 @@ function heroFits(world: World, x: number, z: number, traffic: readonly TrafficP
     return world.mallLevel === 0 || x <= stairs.upX - 1.8 || x >= stairs.downX + 1.8 ||
       z <= stairs.north || z >= stairs.south;
   }
-  if (!isIsland(x, z) && !isIsland(world.heroX, world.heroZ) &&
-    (x > city.bounds.east) !== world.swimming && world.lift < 0.9) {
+  if ((x > city.bounds.east) !== world.swimming && world.lift < 0.9 &&
+    !isIsland(x, z) && !isIsland(world.heroX, world.heroZ)) {
     let waterAccess = z >= city.coast.beach.north && z <= city.coast.beach.south;
     for (const access of city.water.accessZ) {
       if (Math.abs(z - access) < 4.5) waterAccess = true;
@@ -1239,8 +1241,10 @@ export function stepWorld(
     const input = Math.min(1, Math.hypot(steer, forward));
     const autoForward = autoRun && input < 0.12 && !world.swimming;
     world.sprinting = !world.swimming && (autoRun || input >= (world.sprinting ? 0.81 : 0.94));
-    let dx = autoForward ? Math.sin(yaw) : Math.sin(yaw) * forward - Math.cos(yaw) * steer;
-    let dz = autoForward ? Math.cos(yaw) : Math.cos(yaw) * forward + Math.sin(yaw) * steer;
+    const sinYaw = Math.sin(yaw);
+    const cosYaw = Math.cos(yaw);
+    let dx = autoForward ? sinYaw : sinYaw * forward - cosYaw * steer;
+    let dz = autoForward ? cosYaw : cosYaw * forward + sinYaw * steer;
     if (world.swimming) {
       const drag = 1 - Math.exp(-4.4 * dt);
       world.swimX += (dx - world.swimX) * drag;
@@ -1270,17 +1274,23 @@ export function stepWorld(
       const previousX = world.heroX;
       const previousZ = world.heroZ;
       const requestedYaw = Math.atan2(dx, dz);
-      const deltaYaw = requestedYaw - world.moveYaw;
-      const turn = Math.atan2(Math.sin(deltaYaw), Math.cos(deltaYaw));
-      world.moveYaw = !leaping && world.sprinting && wasMoving ? world.moveYaw + turn * (1 - Math.exp(-14 * dt)) : requestedYaw;
+      if (requestedYaw !== world.moveYaw) {
+        const deltaYaw = requestedYaw - world.moveYaw;
+        const turn = Math.atan2(Math.sin(deltaYaw), Math.cos(deltaYaw));
+        world.moveYaw = !leaping && world.sprinting && wasMoving ? world.moveYaw + turn * (1 - Math.exp(-14 * dt)) : requestedYaw;
+      }
       const move = dt * (leaping ? world.leapSpeed : world.stride);
       const x = world.heroX + Math.sin(world.moveYaw) * move;
       const z = world.heroZ + Math.cos(world.moveYaw) * move;
       const elevation = world.lift > 0 && !world.swimming ? groundHeight(previousX, previousZ) + world.lift : null;
-      if (heroFits(world, x, world.heroZ, traffic)) world.heroX = x;
-      if (elevation !== null) world.lift = Math.max(0, elevation - groundHeight(world.heroX, world.heroZ));
-      if (heroFits(world, world.heroX, z, traffic)) world.heroZ = z;
-      if (elevation !== null) world.lift = Math.max(0, elevation - groundHeight(world.heroX, world.heroZ));
+      if (x !== world.heroX && heroFits(world, x, world.heroZ, traffic)) {
+        world.heroX = x;
+        if (elevation !== null) world.lift = Math.max(0, elevation - groundHeight(x, world.heroZ));
+      }
+      if (z !== world.heroZ && heroFits(world, world.heroX, z, traffic)) {
+        world.heroZ = z;
+        if (elevation !== null) world.lift = Math.max(0, elevation - groundHeight(world.heroX, z));
+      }
       const movedX = world.heroX - previousX;
       const movedZ = world.heroZ - previousZ;
       const distance = Math.hypot(movedX, movedZ);

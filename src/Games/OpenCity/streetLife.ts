@@ -303,6 +303,16 @@ export const PUBLIC_HELICOPTER_INDEX = TRAFFIC_COUNT;
 export const FIRST_PUBLIC_BIKE_INDEX = PUBLIC_HELICOPTER_INDEX + 1;
 export const FIRST_PUBLIC_PLANE_INDEX = FIRST_PUBLIC_BIKE_INDEX + bikeTraffic.length;
 export const TRAFFIC_ENTITY_COUNT = FIRST_PUBLIC_PLANE_INDEX + AIRPORT_PLANES.length;
+// Short inner loops carry most of the cars. The perimeter and depot loops
+// get a single car each, leaving longer gaps between vehicles.
+const CAR_ROUTES = [0, 1, 2, 0, 5, 1, 0, 3, 5, 0, 1, 4, 5, 0, 3, 1, 5, 0];
+const carStarts = CAR_ROUTES.map((route, index) => {
+  const count = CAR_ROUTES.filter(other => other === route).length;
+  const slot = CAR_ROUTES.slice(0, index).filter(other => other === route).length;
+  // Pair cars on busy loops so the same street sees bursts and breaks.
+  const spacing = routes[route].distance / Math.ceil(count / 2);
+  return 48 + Math.floor(slot / 2) * spacing + (slot % 2) * 24;
+});
 
 function trafficPose(route: typeof routes[number], distance: number) {
   'worklet';
@@ -354,9 +364,9 @@ export function createTraffic() {
       const spot = PARKED_CARS[index - DRIVING_COUNT];
       return {...model, ...spot, state: 'parked', speed: 0, distance: 0, route: -1};
     }
-    const routeIndex = index % routes.length;
+    const routeIndex = CAR_ROUTES[index % CAR_ROUTES.length];
     const route = routes[routeIndex];
-    const distance = (Math.floor(index / routes.length) * 0.64) * (route.lengths[0] + route.lengths[1] + 4 * TURN_RADIUS) + 48 + index * 10;
+    const distance = carStarts[index % carStarts.length] + Math.floor(index / carStarts.length) * 12;
     return {...model, ...trafficPose(route, distance), distance, route: routeIndex,
       state: 'moving', speed: 8 + index % 3 * 1.5};
   });
@@ -422,6 +432,8 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
       if (obstacle === index || obstacle >= 0 && traffic[obstacle].state === 'claimed') continue;
       const x = (obstacle === -2 ? playerX : obstacle === -1 ? parkedX : traffic[obstacle].x) - car.x;
       const z = (obstacle === -2 ? playerZ : obstacle === -1 ? parkedZ : traffic[obstacle].z) - car.z;
+      // An obstacle outside this box cannot be within 11 m ahead and 2.1 m across.
+      if (Math.abs(x) >= 12 || Math.abs(z) >= 12) continue;
       const forward = x * fx + z * fz;
       if (forward > 0 && Math.abs(x * fz - z * fx) < 2.1) clearance = Math.min(clearance, forward);
     }

@@ -33,7 +33,7 @@ export function harborWaypoint(stage: HarborStage, walking: boolean, inside: boo
 
 type Edge = {a: number; b: number; length: number};
 type Graph = {nodes: WorldPoint[]; edges: Edge[]; adjacent: {to: number; distance: number}[][]};
-type RoadSnap = {edge: Edge; point: WorldPoint; fromA: number; gap: number};
+type RoadSnap = {edge: Edge; point: WorldPoint; fromA: number; gapSquared: number};
 
 const distance = (a: WorldPoint, b: WorldPoint) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -84,17 +84,23 @@ function graph(): Graph {
 }
 
 function nearestStreet(location: WorldPoint, street: Graph, radius: number): RoadSnap | undefined {
-  const projections = street.edges.map(edge => {
+  const projections: RoadSnap[] = [];
+  for (const edge of street.edges) {
     const a = street.nodes[edge.a];
     const b = street.nodes[edge.b];
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const t = Math.max(0, Math.min(1, ((location.x - a.x) * dx + (location.z - a.z) * dz) / (edge.length * edge.length)));
-    const point = {x: a.x + dx * t, z: a.z + dz * t};
-    return {edge, point, fromA: edge.length * t, gap: distance(location, point)};
-  }).filter(candidate => candidate.gap < 68).sort((a, b) => a.gap - b.gap);
+    const x = a.x + dx * t;
+    const z = a.z + dz * t;
+    const gapSquared = (location.x - x) ** 2 + (location.z - z) ** 2;
+    if (gapSquared < 68 ** 2) projections.push({edge, point: {x, z}, fromA: edge.length * t, gapSquared});
+  }
+  projections.sort((a, b) => a.gapSquared - b.gapSquared);
   return projections.find(candidate => clearSegment(location, candidate.point, radius));
 }
+
+let destinationSnap: {x: number; z: number; radius: number; snap: RoadSnap | undefined} | undefined;
 
 export function findStreetRoute(origin: WorldPoint, destination: Waypoint, walking: boolean, inside: boolean): WorldPoint[] {
   const radius = walking ? 0.24 : 1.2;
@@ -116,7 +122,10 @@ export function findStreetRoute(origin: WorldPoint, destination: Waypoint, walki
   if (inside) return [origin, {x: harbor.entrance.x, z: harbor.entrance.z}];
   const street = graph();
   const start = nearestStreet(origin, street, radius);
-  const end = nearestStreet(target, street, radius);
+  if (destinationSnap?.x !== target.x || destinationSnap.z !== target.z || destinationSnap.radius !== radius) {
+    destinationSnap = {x: target.x, z: target.z, radius, snap: nearestStreet(target, street, radius)};
+  }
+  const end = destinationSnap.snap;
   if (!start || !end) return [];
   if (start.edge === end.edge) return [origin, start.point, end.point, target];
 
@@ -125,12 +134,15 @@ export function findStreetRoute(origin: WorldPoint, destination: Waypoint, walki
   const visited = street.nodes.map(() => false);
   costs[start.edge.a] = start.fromA;
   costs[start.edge.b] = start.edge.length - start.fromA;
+  let bestArrival = Infinity;
   for (let step = 0; step < street.nodes.length; step += 1) {
     let next = -1;
     for (let index = 0; index < costs.length; index += 1) {
       if (!visited[index] && Number.isFinite(costs[index]) && (next === -1 || costs[index] < costs[next])) next = index;
     }
-    if (next === -1) break;
+    if (next === -1 || costs[next] > bestArrival) break;
+    if (next === end.edge.a) bestArrival = Math.min(bestArrival, costs[next] + end.fromA);
+    if (next === end.edge.b) bestArrival = Math.min(bestArrival, costs[next] + end.edge.length - end.fromA);
     visited[next] = true;
     for (const neighbour of street.adjacent[next]) {
       const cost = costs[next] + neighbour.distance;

@@ -5,7 +5,25 @@ const districts = [...city.districts,
   {name: 'Skyline Plaza', minX: -598, maxX: -581, minZ: 31, maxZ: 82},
   {name: 'Skyline Mall', minX: -677, maxX: -608, minZ: 22, maxZ: 88},
   {name: 'Airport Terminal', minX: -747, maxX: -729, minZ: -4, maxZ: 49}];
-const DISTRICT_PEDESTRIANS = districts.length * 6;
+const districtPopulation: Record<string, number> = {
+  'Marina Row': 8,
+  'Harbor Park': 8,
+  'West Market': 7,
+  'Skyline Mall': 8,
+  'Skyline Plaza': 6,
+  'Foundry Row': 1,
+  'Cypress Row': 1,
+  Breakwater: 0,
+  Railyard: 0,
+  'West Depot': 0,
+  'North Harbor': 0,
+  Hillview: 0,
+};
+const districtRoutes = Array.from({length: 8}, (_, lane) => districts.flatMap(district => {
+  const count = districtPopulation[district.name] ?? 3;
+  return lane < count ? [{district, lane, count}] : [];
+})).flat();
+const DISTRICT_PEDESTRIANS = districtRoutes.length;
 const TALK_SPOTS = [
   {x: -35, z: 61, count: 3}, {x: -51, z: 47, count: 3}, {x: 77, z: 48, count: 3},
   {x: 33, z: 34, count: 3}, {x: -157, z: 33, count: 3}, {x: -108, z: -5, count: 3},
@@ -58,8 +76,7 @@ export function pedestrianPose(index: number, time: number): PedestrianPose {
     return {x: -31, z: 48.6 + crossing * 13.5, yaw: phase < 14 ? 0 : Math.PI, running: false};
   }
   if (landmark === 3) return {x: -42.56, z: 64.3, yaw: Math.PI, running: false};
-  const district = districts[index % districts.length];
-  const lane = Math.floor(index / districts.length);
+  const {district, lane, count} = districtRoutes[index];
   const running = lane === 1 && (district.name === 'Harbor Park' || district.name === 'South Gardens' ||
     district.name === 'Skyline Plaza') || lane === 4 && index % 3 === 1;
   const inset = 1.2 + lane * 0.55;
@@ -70,8 +87,9 @@ export function pedestrianPose(index: number, time: number): PedestrianPose {
   const width = east - west;
   const depth = south - north;
   const perimeter = 2 * (width + depth);
-  const start = index === 1 ? 10.5 : perimeter * (lane + 1) / 6 + 6 * index;
-  let distance = (time * (running ? 3.4 : 1.5) + start) % perimeter;
+  const start = index === 1 ? 10.5 : perimeter * lane / count + 6 * index;
+  const speed = running ? 3.4 : 1.25 + (lane % 3) * 0.2;
+  let distance = (time * speed + start) % perimeter;
   if (distance < width) {
     return {x: west + distance, z: south, yaw: Math.PI / 2, running};
   }

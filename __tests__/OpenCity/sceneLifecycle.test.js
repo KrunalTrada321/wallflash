@@ -165,11 +165,16 @@ test('waits for city models before opening the surface and keeps them mounted in
   act(() => { tree.update(<CityScene {...props} />); });
   expect(tree.root.findAllByType('NativeSurface')).toHaveLength(1);
   expect(tree.root.findByType('NativeScene').props.antiAliasing).toBe('none');
-  expect(tree.root.findByType('NativeScene').props.dynamicResolutionOptions.enabled).toBe(false);
+  expect(tree.root.findByType('NativeScene').props.dynamicResolutionOptions).toMatchObject({
+    enabled: true, minScale: [0.85, 0.85], maxScale: [1, 1],
+  });
 
   const surface = tree.root.findByType('NativeSurface');
   act(() => { tree.update(<CityScene {...props} performanceMode={false} />); });
   expect(tree.root.findByType('NativeScene').props.antiAliasing).toBe('FXAA');
+  expect(tree.root.findByType('NativeScene').props.dynamicResolutionOptions).toMatchObject({
+    enabled: true, minScale: [0.9, 0.9], maxScale: [1, 1],
+  });
   expect(tree.root.findByType('NativeSurface')).toBe(surface);
 
   act(() => { tree.update(<CityScene {...props} renderingEnabled={false} />); });

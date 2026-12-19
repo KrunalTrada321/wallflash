@@ -37,6 +37,7 @@ SURFACES = {
     "grass": (0, 0.92),
     "walls": (0, 0.81),
     "water": (0.18, 0.29),
+    "sky_overlay": (0, 1),
     "glass": (0.62, 0.22),
     "car_window": (0.48, 0.19),
     "car_tail": (0.15, 0.31),
@@ -188,6 +189,8 @@ class Mesh:
                     material["emissiveFactor"] = [0.27, 0.007, 0.018]
                 if unlit:
                     material.setdefault("extensions", {})["KHR_materials_unlit"] = {}
+                if surface == "sky_overlay":
+                    material["alphaMode"] = "BLEND"
                 material_indices[surface] = len(materials)
                 materials.append(material)
 
@@ -1151,6 +1154,10 @@ def make_city_expansion():
     west, north, south = (CITY["bounds"][key] for key in ("west", "north", "south"))
     extension = EXPANSION["westLimit"]
     mesh.box((west + extension) / 2, -.30, (north + south) / 2, west - extension, .304, south - north, "#76866b", "grass")
+    left, right, top, bottom = (EXPANSION["northGround"][key] for key in ("west", "east", "north", "south"))
+    for start in range(left, right, 95):
+        end = min(start + 95, right)
+        mesh.box((start + end) / 2, -.45, (top + bottom) / 2, end - start, .42, bottom - top, "#8c8977", "tile")
     for name in ("bridge", "island"):
         bounds = EXPANSION[name]
         left, right, top, bottom = (bounds[key] for key in ("west", "east", "north", "south"))
@@ -1199,6 +1206,27 @@ def make_city_expansion():
             mesh.box(x, .18, z, .15, .58, .15, "#768694", "metal")
             mesh.box(x + 2, .64, z, 14.8, .12, .12, "#a1b1b6", "metal")
     return mesh
+
+
+def write_traffic_signals():
+    signals = json.loads((ROOT / "src/Games/OpenCity/trafficSignals.json").read_text())
+    frame = Mesh()
+    lamps = {(group, axis, color): Mesh()
+             for group in range(2) for axis in range(2) for color in ("red", "green")}
+    for signal in signals:
+        for axis in range(2):
+            for side in (-1, 1):
+                x = signal["x"] + side * (6.3 if axis == 0 else 5.9)
+                z = signal["z"] + side * (-5.9 if axis == 0 else 6.3)
+                frame.box(x, 0, z, .14, 3.3, .14, "#515b61")
+                frame.box(x, 3.1, z, .35, .83, .35, "#20282d")
+                for color, y, tint in (("red", 3.64, "#ff2725"), ("green", 3.16, "#3dff74")):
+                    dx, dz = (side * .18, 0) if axis == 0 else (0, side * .18)
+                    lamps[signal["group"], axis, color].box(x + dx, y, z + dz, .21, .21, .21, tint)
+    parts = [("signal_frames", frame, None, None)]
+    parts.extend((f"signal_{group}_{axis}_{color}", mesh, None, None)
+                 for (group, axis, color), mesh in lamps.items())
+    Mesh().write("traffic_signals", unlit=True, parts=parts, output=SCENE_MODELS)
 
 
 def make_flight_cape():
@@ -1377,6 +1405,7 @@ if __name__ == "__main__":
     make_rotor().write("helicopter_rotor")
     make_ripple().write("ripple", unlit=True)
     make_city_expansion().write("city_expansion", chunk_size=105, output=SCENE_MODELS)
+    write_traffic_signals()
     make_flight_cape().write("flight_cape", unlit=True, output=SCENE_MODELS)
     for character in ("hero", "courier", "runner"):
         add_character_actions(character)

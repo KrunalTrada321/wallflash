@@ -22,7 +22,7 @@ def build_stunts():
                     base + height, stunt['z'] + cos * along - sin * side)
 
         def height(t):
-            return stunt['height'] * (t if stunt['kind'] == 'ramp' else math.sin(t * math.pi))
+            return stunt['height'] * (1 - abs(2 * t - 1) if stunt['kind'] == 'ramp' else math.sin(t * math.pi))
 
         for i in range(16):
             a, b = i / 16, (i + 1) / 16
@@ -46,10 +46,6 @@ def build_stunts():
                 if side > 0:
                     points.reverse()
                 mesh.face(points, (side * cos, 0, -side * sin), '#526273', 'metal')
-        if stunt['kind'] == 'ramp':
-            mesh.face([point(-half, length, 0), point(half, length, 0),
-                       point(half, length, stunt['height']), point(-half, length, stunt['height'])],
-                      (sin, 0, cos), '#526273', 'metal')
         for side in [-1, 1]:
             for along in [0, length]:
                 x, _, z = point(side * (half + 0.45), along, 0)

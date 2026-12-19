@@ -24,7 +24,7 @@ const SOURCES: number[] = [
   require('../../assets/game/open-city/scene/pedestrian-npc-20.glb'),
 ];
 export const CROWD_MODEL_COUNT = SOURCES.length;
-export const CROWD_COPIES = 3;
+export const CROWD_COPIES = 2;
 export const CROWD_CAPACITY = CROWD_MODEL_COUNT * CROWD_COPIES;
 export const VISIBLE_CROWD_LIMIT = 36;
 const INSTANCES = {instanceCount: CROWD_COPIES, shouldReleaseSourceData: false};

@@ -4,6 +4,7 @@ import {cameraClearance, freeSpace, groundHeight, isInsideGalleria, pointClearOf
 import {PUBLIC_HELIPAD, type VehicleId} from './campaign';
 import {BIKES, isBike} from './bikes';
 import bikeTraffic from './bikeTraffic.json';
+import signals from './trafficSignals.json';
 import {AIRPORT_PLANES, isPlane} from './airportDistrict';
 import {VEHICLES} from './campaign';
 
@@ -245,6 +246,10 @@ export function attackPeople(people: Person[], weapon: Weapon, x: number, z: num
   return {hit, downed, yaw: hitYaw, range: Math.max(0.5, nearest)};
 }
 
+const TURN_RADIUS = 4.2;
+const TURN_LENGTH = Math.PI * TURN_RADIUS / 2;
+const RUN_X = [1, 0, -1, 0];
+const RUN_Z = [0, -1, 0, 1];
 const routes = [
   {left: -126, right: 62, top: -108, bottom: 52},
   {left: -190, right: -66, top: -53, bottom: 57},
@@ -252,13 +257,43 @@ const routes = [
   {left: -253, right: -130, top: 2, bottom: 163},
   {left: -382, right: -258, top: -162, bottom: 109},
   {left: -62, right: 62, top: -162, bottom: -53},
-].map(route => ({
-  ...route,
-  starts: [route.left + 4.2, route.right, route.right - 4.2, route.left],
-  edges: [route.bottom, route.bottom - 4.2, route.top, route.top + 4.2],
-}));
-const RUN_X = [1, 0, -1, 0];
-const RUN_Z = [0, -1, 0, 1];
+].map(({left, right, top, bottom}) => {
+  const lengths = [right - left, bottom - top].map(length => length - 2 * TURN_RADIUS);
+  const startsX = [left + TURN_RADIUS, right, right - TURN_RADIUS, left];
+  const startsZ = [bottom, bottom - TURN_RADIUS, top, top + TURN_RADIUS];
+  let distance = 0;
+  const stops = RUN_X.flatMap((fx, side) => {
+    const fz = RUN_Z[side];
+    const length = lengths[side % 2];
+    const stopLines = signals.flatMap(({x, z, group}) => {
+      const dx = x - startsX[side], dz = z - startsZ[side];
+      const along = dx * fx + dz * fz - 8.5;
+      return Math.abs(dx * fz - dz * fx) <= 3.1 && along >= 0 && along < length
+        ? [{distance: distance + along, axis: side % 2, group}] : [];
+    });
+    distance += length + TURN_LENGTH;
+    return stopLines;
+  });
+  return {lengths, startsX, startsZ, distance, stops};
+});
+
+export function signalGreenAxis(time: number, group: number) {
+  'worklet';
+  const phase = (time + group * 6) % 24;
+  return phase < 10 ? 0 : phase >= 12 && phase < 22 ? 1 : -1;
+}
+
+function redStopGap(route: typeof routes[number], distance: number, time: number) {
+  'worklet';
+  let gap = Infinity;
+  const along = distance % route.distance;
+  for (const stop of route.stops) {
+    const offset = stop.distance - along;
+    const remaining = Math.abs(offset) < 0.000001 ? 0 : (offset + route.distance) % route.distance;
+    if (remaining < gap && signalGreenAxis(time, stop.group) !== stop.axis) gap = remaining;
+  }
+  return gap;
+}
 const PARKED_CARS = [
   {x: -24, z: 57.8, yaw: Math.PI / 2}, {x: 67.8, z: 22, yaw: 0},
 ];
@@ -271,34 +306,31 @@ export const TRAFFIC_ENTITY_COUNT = FIRST_PUBLIC_PLANE_INDEX + AIRPORT_PLANES.le
 
 function trafficPose(route: typeof routes[number], distance: number) {
   'worklet';
-  const r = 4.2;
-  const width = route.right - route.left - 2 * r;
-  const depth = route.bottom - route.top - 2 * r;
-  const arc = Math.PI * r / 2;
-  let along = distance % (2 * (width + depth) + 4 * arc);
+  const r = TURN_RADIUS;
+  let along = distance % route.distance;
   for (let side = 0; side < 4; side += 1) {
-    const length = side % 2 === 0 ? width : depth;
+    const length = route.lengths[side % 2];
     const yaw = (side + 1) * Math.PI / 2;
     if (along < length) {
-      return {x: route.starts[side] + RUN_X[side] * along, z: route.edges[side] + RUN_Z[side] * along, yaw, turning: false};
+      return {x: route.startsX[side] + RUN_X[side] * along, z: route.startsZ[side] + RUN_Z[side] * along, yaw, turning: false};
     }
     along -= length;
-    if (along < arc || side === 3) {
+    if (along < TURN_LENGTH || side === 3) {
       const angle = along / r;
       return {
-        x: route.starts[side] + RUN_X[side] * (length + r * Math.sin(angle)) + RUN_Z[side] * r * (1 - Math.cos(angle)),
-        z: route.edges[side] + RUN_Z[side] * (length + r * Math.sin(angle)) + RUN_X[side] * r * (Math.cos(angle) - 1),
+        x: route.startsX[side] + RUN_X[side] * (length + r * Math.sin(angle)) + RUN_Z[side] * r * (1 - Math.cos(angle)),
+        z: route.startsZ[side] + RUN_Z[side] * (length + r * Math.sin(angle)) + RUN_X[side] * r * (Math.cos(angle) - 1),
         yaw: yaw + angle,
         turning: true,
       };
     }
-    along -= arc;
+    along -= TURN_LENGTH;
   }
-  return {x: route.left + r, z: route.bottom, yaw: Math.PI / 2, turning: false};
+  return {x: route.startsX[0], z: route.startsZ[0], yaw: Math.PI / 2, turning: false};
 }
 
 export function createTraffic() {
-  return Array.from({length: TRAFFIC_ENTITY_COUNT}, (_, index): TrafficCar & {distance: number; route: number; lean?: number} => {
+  return Array.from({length: TRAFFIC_ENTITY_COUNT}, (_, index): TrafficCar & {distance: number; route: number; lean?: number; stopGap?: number} => {
     if (index === PUBLIC_HELICOPTER_INDEX) {
       return {...PUBLIC_HELIPAD, name: 'Flight Trainer', vehicle: 'helicopter', state: 'parked', speed: 0, distance: 0, route: -1};
     }
@@ -324,7 +356,7 @@ export function createTraffic() {
     }
     const routeIndex = index % routes.length;
     const route = routes[routeIndex];
-    const distance = (Math.floor(index / routes.length) * 0.64) * (route.right - route.left + route.bottom - route.top) + 48 + index * 10;
+    const distance = (Math.floor(index / routes.length) * 0.64) * (route.lengths[0] + route.lengths[1] + 4 * TURN_RADIUS) + 48 + index * 10;
     return {...model, ...trafficPose(route, distance), distance, route: routeIndex,
       state: 'moving', speed: 8 + index % 3 * 1.5};
   });
@@ -333,7 +365,7 @@ export function createTraffic() {
 type Traffic = ReturnType<typeof createTraffic>;
 
 export function updateTraffic(traffic: Traffic, dt: number, playerX: number, playerZ: number, parkedX: number, parkedZ: number,
-  walking: boolean, crossing?: {x: number; z: number}, people: readonly Person[] = []) {
+  walking: boolean, crossing?: {x: number; z: number}, people: readonly Person[] = [], time = 0) {
   'worklet';
   for (let index = 0; index < traffic.length; index += 1) {
     const car = traffic[index];
@@ -393,12 +425,17 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
       const forward = x * fx + z * fz;
       if (forward > 0 && Math.abs(x * fz - z * fx) < 2.1) clearance = Math.min(clearance, forward);
     }
-    const atDoor = walking && Math.hypot(playerX - car.x, playerZ - car.z) < 7.2;
+    const atDoor = walking && (playerX - car.x) ** 2 + (playerZ - car.z) ** 2 < 7.2 ** 2;
     const bike = index >= FIRST_PUBLIC_BIKE_INDEX;
     const cruiseSpeed = bike ? 12 : 8 + index % 3 * 1.5;
-    const target = atDoor ? 0 : Math.min(look.turning ? 6.2 : cruiseSpeed, Math.max(0, clearance - 4.2) * 1.4);
+    const gap = redStopGap(route, car.distance, time);
+    const target = atDoor ? 0 : Math.min(look.turning ? 6.2 : cruiseSpeed,
+      Math.max(0, clearance - 4.2) * 1.4, Math.sqrt(8 * gap));
     car.speed += (target - car.speed) * Math.min(1, dt * (target < car.speed ? 7 : 2));
-    car.distance += car.speed * dt;
+    const travel = Math.min(gap, car.speed * dt);
+    car.distance += travel;
+    if (travel >= gap) car.speed = 0;
+    car.stopGap = Number.isFinite(gap) ? Math.max(0, gap - travel) : undefined;
     const pose = trafficPose(route, car.distance);
     car.x = pose.x;
     car.z = pose.z;

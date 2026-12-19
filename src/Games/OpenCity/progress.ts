@@ -1,7 +1,7 @@
 import {MMKV} from 'react-native-mmkv';
 import city from './waterfront.json';
 import expansion from './expansion.json';
-import {DELIVERY_REWARD, DELIVERY_SECONDS, HARBOR_REWARD, MAX_ENGINE_LEVEL, type HarborStage} from './simulation';
+import {DELIVERY_REWARD, DELIVERY_SECONDS, HARBOR_REWARD, MAX_ENGINE_LEVEL, northEdge, type HarborStage} from './simulation';
 import {CAMPAIGN, MISSION_IDS, VEHICLE_IDS, VEHICLES, type MissionId, type Parking, type VehicleId} from './campaign';
 import {OUTFIT_IDS, OUTFITS, type OutfitId} from './outfits';
 import {isPlane} from './airportDistrict';
@@ -134,7 +134,7 @@ export function decodeProgress(raw: string | undefined, graphics: Progress['grap
       pickup: pickup && !isPlane(pickup.vehicle) && owned.includes(pickup.vehicle) &&
         [pickup.x, pickup.z, pickup.yaw].every(Number.isFinite) &&
         pickup.x >= expansion.westLimit && pickup.x <= expansion.eastLimit &&
-        pickup.z >= city.bounds.north && pickup.z <= city.bounds.south ? pickup : null,
+        pickup.z >= northEdge(pickup.x) && pickup.z <= city.bounds.south ? pickup : null,
     };
   } catch {
     return defaults;
@@ -146,7 +146,7 @@ export function decodeLocation(raw: string | undefined): SavedLocation | null {
   try {
     const value = JSON.parse(raw) as SavedLocation;
     if (!value || ![value.x, value.z, value.yaw, value.altitude].every(Number.isFinite) ||
-      value.x < expansion.westLimit || value.x > expansion.eastLimit || value.z < city.bounds.north || value.z > city.bounds.south ||
+      value.x < expansion.westLimit || value.x > expansion.eastLimit || value.z < northEdge(value.x) || value.z > city.bounds.south ||
       value.altitude < 0 || value.altitude > 65 ||
       typeof value.walking !== 'boolean') return null;
     if (RETIRED_BIKE_PRICES.has(value.vehicle)) return {...value, vehicle: 'ferrari', walking: true, altitude: 0};

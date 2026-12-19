@@ -6,31 +6,60 @@ import {OUTFITS} from '../../src/Games/OpenCity/outfits';
 jest.mock('../../src/assets/game/open-city/scene/city_expansion.glb', () => 1);
 jest.mock('../../src/assets/game/open-city/scene/flight_cape.glb', () => 2);
 jest.mock('../../src/assets/game/open-city/scene/player-npc-04.glb', () => 3);
-jest.mock('../../src/assets/game/open-city/scene/pedestrian-npc-01.glb', () => 4);
-jest.mock('../../src/assets/game/open-city/scene/pedestrian-npc-07.glb', () => 5);
+jest.mock('../../src/assets/game/open-city/scene/stunt_ramps.glb', () => 4);
+jest.mock('../../src/assets/game/open-city/scene/traffic_signals.glb', () => 5);
+jest.mock('../../src/assets/game/open-city/scene/player_bikes.glb', () => 6);
+jest.mock('../../src/assets/game/open-city/scene/westhaven.glb', () => 7);
+jest.mock('../../src/assets/game/open-city/scene/city_sky.glb', () => 8);
+jest.mock('../../src/assets/game/open-city/scene/passenger_jet.glb', () => 9);
+jest.mock('../../src/assets/game/open-city/scene/taildragger.glb', () => 10);
+jest.mock('../../src/Games/OpenCity/CrowdModels', () => ({
+  __esModule: true,
+  default: ({onAsset}) => {
+    const {useEffect} = require('react');
+    const asset = mockSceneAsset;
+    useEffect(() => {
+      if (asset) {
+        onAsset(0, asset);
+        onAsset(1, asset);
+      }
+    }, [asset, onAsset]);
+    return null;
+  },
+  CROWD_MODEL_COUNT: 2, CROWD_COPIES: 2, CROWD_CAPACITY: 4, VISIBLE_CROWD_LIMIT: 4,
+}));
 
 const mockModelMounted = jest.fn();
 const mockModelReleased = jest.fn();
 const mockWorkletEffect = jest.fn();
+const mockEnvironmentMounted = jest.fn();
 let mockHero;
 let mockContext;
+let mockSceneAsset;
 
 beforeEach(() => {
   mockModelMounted.mockClear();
   mockModelReleased.mockClear();
   mockWorkletEffect.mockClear();
+  mockEnvironmentMounted.mockClear();
   mockHero = undefined;
   mockContext = {};
+  mockSceneAsset = undefined;
 });
 
 jest.mock('react-native-filament', () => {
   const ReactModule = require('react');
   return {
-    FilamentScene: ({children}) => children,
+    FilamentScene: ({children, antiAliasing, dynamicResolutionOptions}) =>
+      ReactModule.createElement('NativeScene', {antiAliasing, dynamicResolutionOptions}, children),
     FilamentView: () => ReactModule.createElement('NativeSurface'),
     Skybox: ({colorInHex}) => ReactModule.createElement('NativeSkybox', {colorInHex}),
-    EnvironmentalLight: ({intensity}) => ReactModule.createElement('NativeIndirectLight', {intensity}),
-    Light: ({intensity}) => ReactModule.createElement('NativeDirectionalLight', {intensity}),
+    EnvironmentalLight: ({intensity}) => {
+      ReactModule.useEffect(() => {mockEnvironmentMounted();}, []);
+      return ReactModule.createElement('NativeIndirectLight', {intensity});
+    },
+    useEntityInScene: jest.fn(),
+    useLightEntity: jest.fn(),
     useFilamentContext: () => mockContext,
     useSyncSharedValue: value => value,
     useWorkletEffect: effect => mockWorkletEffect(effect),
@@ -39,8 +68,8 @@ jest.mock('react-native-filament', () => {
         mockModelMounted();
         return () => mockModelReleased();
       }, []);
-      return mockHero && source === 3
-        ? {state: 'loaded', asset: mockHero} : {state: 'loading'};
+      const asset = source === 3 && mockHero || (source !== 5 && source !== 8 && mockSceneAsset);
+      return asset ? {state: 'loaded', asset, rootEntity: {id: 1}} : {state: 'loading'};
     },
   };
 });
@@ -48,10 +77,17 @@ jest.mock('react-native-filament', () => {
 test('wearing an outfit updates the player clothes and accessories without replacing the hero', () => {
   const shirt = {setFloat4Parameter: jest.fn()};
   const pants = {setFloat4Parameter: jest.fn()};
-  const body = {id: 1};
-  const sunglasses = {id: 2};
-  mockHero = {getFirstEntityByName: name => ({BaseHuman: body, Sunglasses: sunglasses})[name]};
+  const body = {id: 1, name: 'BaseHuman'};
+  const sunglasses = {id: 2, name: 'Sunglasses'};
+  const hero = {getEntities: () => [body, sunglasses]};
+  const rider = {
+    getEntities: () => [],
+    createAnimator: () => ({getAnimationCount: () => 0, getAnimationDuration: () => 1}),
+    getRoot: () => ({id: 3}),
+  };
+  mockHero = {getAssetInstances: () => [hero, rider, rider, rider]};
   mockContext = {
+    nameComponentManager: {getEntityName: entity => entity.name},
     renderableManager: {getMaterialInstanceAt: (entity, index) => entity === body && [undefined, shirt, pants][index]},
     scene: {addEntity: jest.fn(), removeEntity: jest.fn()},
   };
@@ -62,38 +98,34 @@ test('wearing an outfit updates the player clothes and accessories without repla
   };
   let tree;
   act(() => { tree = renderer.create(<CityScene {...props} equippedOutfit="track" />); });
-  mockWorkletEffect.mock.calls[0][0]();
+  mockWorkletEffect.mock.calls.find(([effect]) => effect.__closure.shirt)[0]();
   expect(shirt.setFloat4Parameter).toHaveBeenCalledWith('baseColorFactor', OUTFITS.track.shirt);
   expect(pants.setFloat4Parameter).toHaveBeenCalledWith('baseColorFactor', OUTFITS.track.pants);
   expect(mockContext.scene.removeEntity).toHaveBeenCalledWith(sunglasses);
 
   mockWorkletEffect.mockClear();
   act(() => { tree.update(<CityScene {...props} equippedOutfit="original" />); });
-  mockWorkletEffect.mock.calls[0][0]();
+  mockWorkletEffect.mock.calls.find(([effect]) => effect.__closure.shirt)[0]();
   expect(mockContext.scene.addEntity).toHaveBeenCalledWith(sunglasses);
   expect(mockModelReleased).not.toHaveBeenCalled();
   act(() => { tree.unmount(); });
 });
 
-test('the night cycle uses a black sky and keeps the scene lit', () => {
+test('the scene keeps a single ambient light while assets are loading', () => {
   jest.useFakeTimers();
   let tree;
   try {
     act(() => { tree = renderer.create(<CityScene initialPickup={null} initialLocation={null}
       allowSavedVehicle={false} resumeHarborStage="pickup" performanceMode={false} renderingEnabled
       onAssetsLoaded={jest.fn()} onHud={jest.fn()} />); });
-    const daySky = tree.root.findByType('NativeSkybox').props.colorInHex;
-    const dayLight = tree.root.findByType('NativeDirectionalLight').props.intensity;
-    expect(daySky).not.toBe('#000000');
+    const ambient = tree.root.findByType('NativeIndirectLight').props.intensity;
 
     act(() => jest.advanceTimersByTime(180_000));
 
-    expect(tree.root.findByType('NativeSkybox').props.colorInHex).toBe('#000000');
-    expect(tree.root.findByType('NativeIndirectLight').props.intensity).toBeGreaterThan(0);
-    const nightLight = tree.root.findByType('NativeDirectionalLight').props.intensity;
-    expect(nightLight).toBeGreaterThan(0);
-    expect(nightLight).toBeLessThan(dayLight);
-    expect(tree.root.findAllByType('NativeSurface')).toHaveLength(1);
+    expect(ambient).toBeGreaterThan(0);
+    expect(tree.root.findByType('NativeIndirectLight').props.intensity).toBe(ambient);
+    expect(mockEnvironmentMounted).toHaveBeenCalledTimes(1);
+    expect(tree.root.findAllByType('NativeSurface')).toHaveLength(0);
   } finally {
     if (tree) act(() => { tree.unmount(); });
     jest.useRealTimers();
@@ -108,7 +140,7 @@ jest.mock('react-native-worklets-core', () => {
   };
 });
 
-test('suspends the native surface in background while keeping scene models mounted', () => {
+test('waits for city models before opening the surface and keeps them mounted in background', () => {
   const props = {
     initialPickup: null, initialLocation: null, allowSavedVehicle: false,
     resumeHarborStage: 'pickup', performanceMode: true, renderingEnabled: true,
@@ -118,7 +150,27 @@ test('suspends the native surface in background while keeping scene models mount
   act(() => { tree = renderer.create(<CityScene {...props} />); });
   const modelCount = mockModelMounted.mock.calls.length;
   expect(modelCount).toBeGreaterThan(0);
+  expect(tree.root.findAllByType('NativeSurface')).toHaveLength(0);
+
+  const instance = {
+    getRoot: () => ({id: 1}),
+    getEntities: () => [],
+    createAnimator: () => ({getAnimationCount: () => 0, getAnimationDuration: () => 1}),
+  };
+  mockSceneAsset = {
+    getFirstEntityByName: () => ({id: 1}),
+    getAssetInstances: () => [instance, instance, instance, instance],
+  };
+  mockContext = {transformManager: {getTransform: () => ({translation: [0, 0, 0]})}};
+  act(() => { tree.update(<CityScene {...props} />); });
   expect(tree.root.findAllByType('NativeSurface')).toHaveLength(1);
+  expect(tree.root.findByType('NativeScene').props.antiAliasing).toBe('none');
+  expect(tree.root.findByType('NativeScene').props.dynamicResolutionOptions.enabled).toBe(false);
+
+  const surface = tree.root.findByType('NativeSurface');
+  act(() => { tree.update(<CityScene {...props} performanceMode={false} />); });
+  expect(tree.root.findByType('NativeScene').props.antiAliasing).toBe('FXAA');
+  expect(tree.root.findByType('NativeSurface')).toBe(surface);
 
   act(() => { tree.update(<CityScene {...props} renderingEnabled={false} />); });
   expect(tree.root.findAllByType('NativeSurface')).toHaveLength(0);

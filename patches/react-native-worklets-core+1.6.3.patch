@@ -1,0 +1,12 @@
+diff --git a/node_modules/react-native-worklets-core/android/build.gradle b/node_modules/react-native-worklets-core/android/build.gradle
+--- a/node_modules/react-native-worklets-core/android/build.gradle
++++ b/node_modules/react-native-worklets-core/android/build.gradle
+@@ -159,6 +159,8 @@ android {
+     prefabPublishing true
+   }
+ 
++  file("${project.buildDir}/headers/rnworklets/react-native-worklets-core").mkdirs()
++
+   prefab {
+     rnworklets {
+       headers "${project.buildDir}/headers/rnworklets/"

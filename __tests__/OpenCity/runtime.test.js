@@ -1,7 +1,7 @@
 jest.mock('react-native-mmkv', () => ({MMKV: jest.fn()}));
 
-import {defaultGraphics, frameDelta, MAX_FRAME_DELTA, selectCrowd} from '../../src/Games/OpenCity/runtime';
-import {decodeProgress} from '../../src/Games/OpenCity/progress';
+import {CITY_LIGHTS, cityLightCycle, defaultGraphics, frameDelta, MAX_FRAME_DELTA, selectCrowd} from '../../src/Games/OpenCity/runtime';
+import {decodeLocation, decodeProgress} from '../../src/Games/OpenCity/progress';
 import {createWorld, SIMULATION_STEP, startCampaign, stepWorld} from '../../src/Games/OpenCity/simulation';
 
 test('caps physics recovery and ignores invalid timestamps and resume gaps', () => {
@@ -15,6 +15,17 @@ test('caps physics recovery and ignores invalid timestamps and resume gaps', () 
   for (const seconds of [0, -1, NaN, Infinity]) {
     expect(frameDelta(seconds)).toBe(0);
   }
+});
+
+test('the lighting cycle eases into darkness and returns smoothly to dawn', () => {
+  expect(cityLightCycle(175)).toEqual({phase: 1, nextPhase: 2, blend: 0});
+  expect(cityLightCycle(177.5)).toEqual({phase: 1, nextPhase: 2, blend: 0.5});
+  expect(cityLightCycle(180)).toEqual({phase: 2, nextPhase: 0, blend: 0});
+  expect(CITY_LIGHTS[2].sky).toEqual([0, 0, 0]);
+  expect(CITY_LIGHTS[2].intensity).toBeGreaterThan(0);
+  expect(CITY_LIGHTS[2].intensity).toBeLessThan(CITY_LIGHTS[1].intensity);
+  expect(cityLightCycle(267.5)).toEqual({phase: 2, nextPhase: 0, blend: 0.5});
+  expect(cityLightCycle(270)).toEqual({phase: 0, nextPhase: 1, blend: 0});
 });
 
 test('walking and mission timing agree across 30, 60, and 120 Hz rendering', () => {
@@ -50,6 +61,12 @@ test('starts low memory devices in performance mode and preserves saved choices'
   expect(decodeProgress('{broken', 'performance').graphics).toBe('performance');
   expect(decodeProgress('{"graphics":"balanced"}', 'performance').graphics).toBe('balanced');
   expect(decodeProgress('{"graphics":"performance"}', 'balanced').graphics).toBe('performance');
+});
+
+test('saved road positions can be restored on the North Harbor extension', () => {
+  const location = {x: 40, z: -270, yaw: 0, altitude: 0, walking: false, vehicle: 'ferrari'};
+  expect(decodeLocation(JSON.stringify(location))).toEqual(location);
+  expect(decodeLocation(JSON.stringify({...location, x: -600}))).toBeNull();
 });
 
 function crowdState(count, capacity = 4) {

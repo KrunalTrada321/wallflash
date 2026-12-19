@@ -4,9 +4,10 @@ import {
   EnvironmentalLight,
   FilamentScene,
   FilamentView,
-  Light,
   Skybox,
+  useEntityInScene,
   useFilamentContext,
+  useLightEntity,
   useModel,
   useSyncSharedValue,
   useWorkletEffect,
@@ -58,17 +59,18 @@ import {
 import {CROSSING_PEDESTRIAN, PEDESTRIAN_COUNT} from './pedestrians';
 import {CAMPAIGN, PUBLIC_HELIPAD, VEHICLES, type MissionId, type VehicleId} from './campaign';
 import type {OwnedPickup, SavedLocation} from './progress';
-import {animationInView, frameDelta, selectCrowd} from './runtime';
+import {animationInView, CITY_LIGHTS, cityLightCycle, frameDelta, selectCrowd} from './runtime';
 import {useCityPerformance} from './performance';
 import CrowdModels, {CROWD_MODEL_COUNT, CROWD_COPIES, CROWD_CAPACITY, VISIBLE_CROWD_LIMIT} from './CrowdModels';
 import {
   attackPeople, COUNTER_LENGTH, PUNCH_CONTACT, createPeople, createTraffic, FIRST_PUBLIC_BIKE_INDEX, FIRST_PUBLIC_PLANE_INDEX, KNOCKDOWN_SECONDS, PUBLIC_HELICOPTER_INDEX, TRAFFIC_COUNT, TRAFFIC_ENTITY_COUNT,
-  updatePerson, updateTraffic, weaponInfo, type StreetAction, type Weapon,
+  signalGreenAxis, updatePerson, updateTraffic, weaponInfo, type StreetAction, type Weapon,
 } from './streetLife';
 
 const CITY_MODEL = {uri: 'open-city/city_block.glb'};
 const EXPANSION_MODEL: number = require('../../assets/game/open-city/scene/city_expansion.glb');
 const STUNT_MODEL: number = require('../../assets/game/open-city/scene/stunt_ramps.glb');
+const SIGNAL_MODEL: number = require('../../assets/game/open-city/scene/traffic_signals.glb');
 const FLIGHT_CAPE_MODEL: number = require('../../assets/game/open-city/scene/flight_cape.glb');
 const HERO_MODEL: number = require('../../assets/game/open-city/scene/player-npc-04.glb');
 const CAR_MODEL = {uri: 'open-city/car.glb'};
@@ -98,15 +100,9 @@ const HELICOPTER_INSTANCES = {instanceCount: 2};
 const TRAFFIC_RIDER_OUTFITS = [OUTFITS.track, OUTFITS.workwear, OUTFITS.racing];
 const HERO_INSTANCES = {instanceCount: 1 + bikeTraffic.filter(bike => bike.route >= 0).length, shouldReleaseSourceData: false};
 const IBL_SOURCE = {uri: 'RNF_default_env_ibl.ktx'};
-const CITY_LIGHTING = [
-  {sky: '#a7c4d7', ambient: 20_000, intensity: 40_000, kelvin: 4200, direction: [-0.8, -0.35, -0.45]},
-  {sky: '#82b7d6', ambient: 24_000, intensity: 58_000, kelvin: 5400, direction: [-0.55, -0.70, -0.45]},
-  {sky: '#000000', ambient: 15_000, intensity: 9_000, kelvin: 8500, direction: [0.45, -0.80, 0.40]},
-] satisfies {sky: string; ambient: number; intensity: number; kelvin: number; direction: Float3}[];
-// Keep the image sharp in both modes. Adapt background CPU work, never pixel density.
 const SCENE_RESOLUTION: DynamicResolutionOptions = {enabled: false, minScale: [1, 1], maxScale: [1, 1]};
 let nextSceneId = 0;
-export const CITY_ASSET_COUNT = 21 + CROWD_MODEL_COUNT;
+export const CITY_ASSET_COUNT = 22 + CROWD_MODEL_COUNT;
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
 export type JobCommand = {serial: number; id: MissionId | null; attempt: number; checkpoint: number; remaining: number;
   resume?: boolean; harborStage?: HarborStage};
@@ -281,6 +277,7 @@ function createDrawState(world: World) {
   return {
     frameTime: 0,
     hudTime: 0.1,
+    firstFrame: true,
     interaction: 0,
     nitroRequest: 0,
     flameCount: -1,
@@ -324,8 +321,10 @@ function createDrawState(world: World) {
     crowdCandidates: Array<number>(CROWD_CAPACITY).fill(-1),
     crowdDistances: Array<number>(CROWD_CAPACITY).fill(Infinity),
     peopleUpdatedAt: Array<number>(PEDESTRIAN_COUNT).fill(0),
-    peopleAnimated: Array<boolean>(CROWD_CAPACITY).fill(false),
+    peopleAnimated: Array<number>(CROWD_CAPACITY).fill(-1),
+    renderTick: -1,
     peopleRenderY: Array<number>(CROWD_CAPACITY).fill(0),
+    peopleTransforms: Array.from({length: CROWD_CAPACITY}, () => ({index: -1, x: 0, z: 0, yaw: 0})),
     trafficVisible: Array<boolean>(TRAFFIC_ENTITY_COUNT).fill(true),
     trafficRenderX: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
     trafficRenderZ: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
@@ -333,6 +332,10 @@ function createDrawState(world: World) {
     trafficRenderLean: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
     trainerAltitude: -1,
     trafficTime: 0,
+    signalAxes: [-2, -2],
+    lightingPhase: -1,
+    lightingBlend: -1,
+    nightSky: undefined as boolean | undefined,
     door: -1,
     parkedBackup: null as World['trafficReturn'],
     handledAction: 0,
@@ -412,14 +415,12 @@ function sceneStates() {
 
 function SceneContent(props: SceneProps) {
   const [sceneId] = useState(() => nextSceneId++);
-  const [dayPhase, setDayPhase] = useState(0);
-  useEffect(() => {
-    if (!props.renderingEnabled) return;
-    const timer = setInterval(() => setDayPhase(phase => (phase + 1) % CITY_LIGHTING.length), 90_000);
-    return () => clearInterval(timer);
-  }, [props.renderingEnabled]);
-  const lighting = CITY_LIGHTING[dayPhase];
-  const {engine, camera, view, scene, transformManager, renderableManager, nameComponentManager} = useFilamentContext();
+  const {engine, camera, view, scene, renderer, choreographer, workletContext, transformManager,
+    renderableManager, nameComponentManager, lightManager} = useFilamentContext();
+  const sun = useLightEntity(lightManager, {
+    type: 'directional', intensity: CITY_LIGHTS[0].intensity, direction: [-0.62, -0.62, -0.48],
+  });
+  useEntityInScene(scene, sun);
   useWorkletEffect(() => {
     'worklet';
     // Fleet copies and parked bikes share geometry and materials in their GLBs.
@@ -428,6 +429,7 @@ function SceneContent(props: SceneProps) {
   const cityModel = useModel(CITY_MODEL);
   const expansionModel = useModel(EXPANSION_MODEL);
   const stuntModel = useModel(STUNT_MODEL);
+  const signalModel = useModel(SIGNAL_MODEL);
   const districtModel = useModel(DISTRICT_MODEL);
   const skyModel = useModel(SKY_MODEL);
   const passengerModel = useModel(PASSENGER_MODEL);
@@ -474,6 +476,13 @@ function SceneContent(props: SceneProps) {
   const skyAsset = skyModel.state === 'loaded' ? skyModel.asset : undefined;
   const skyDay = useMemo(() => skyAsset?.getFirstEntityByName('sky_day'), [skyAsset]);
   const skyNight = useMemo(() => skyAsset?.getFirstEntityByName('sky_night'), [skyAsset]);
+  const skyDome = useMemo(() => skyAsset?.getFirstEntityByName('sky_dome'), [skyAsset]);
+  const signalAsset = signalModel.state === 'loaded' ? signalModel.asset : undefined;
+  const signalLamps = useMemo(() => signalAsset && [0, 1].map(group =>
+    [0, 1].map(axis => ({
+      red: signalAsset.getFirstEntityByName(`signal_${group}_${axis}_red`),
+      green: signalAsset.getFirstEntityByName(`signal_${group}_${axis}_green`),
+    }))), [signalAsset]);
   const passengerJet = passengerModel.state === 'loaded' ? passengerModel.rootEntity : undefined;
   const taildragger = taildraggerModel.state === 'loaded' ? taildraggerModel.rootEntity : undefined;
   const capeAsset = capeModel.state === 'loaded' ? capeModel.asset : undefined;
@@ -586,7 +595,7 @@ function SceneContent(props: SceneProps) {
     return [...fleetRigs.traffic.map(rig => rig.entity), helicopterParts.trainer, ...trafficBikeBodies,
       passengerJet, taildragger];
   }, [fleetRigs, helicopterParts, trafficBikeBodies, passengerJet, taildragger]);
-  const assetsLoaded = [bikeAsset, cityAsset, expansionAsset, stuntAsset, carAsset, ...crowdAssets, heroAsset, markerEntity,
+  const assetsLoaded = [bikeAsset, cityAsset, expansionAsset, stuntAsset, signalAsset, carAsset, ...crowdAssets, heroAsset, markerEntity,
     fleetAsset, flameAsset, gunEntity, traceEntity, flashEntity, rippleEntity, ringEntity,
     boatEntity, helicopterAsset, rotorAsset, districtAsset, skyAsset, passengerJet, taildragger].filter(Boolean).length;
   const {onAssetsLoaded} = props;
@@ -641,59 +650,84 @@ function SceneContent(props: SceneProps) {
     harborInteraction, performanceMode, onHud, renderingEnabled} = props;
   const publish = useRunOnJS(onHud, [onHud]);
   const resetFrame = useSharedValue(true);
+  const clearSurface = useSharedValue(true);
   useEffect(() => {
     resetFrame.value = true;
-  }, [renderingEnabled, resetFrame]);
+    clearSurface.value = true;
+  }, [renderingEnabled, resetFrame, clearSurface]);
+
+  const canRender = !!(cityAsset && expansionAsset && stuntAsset && districtAsset && characterSet && vehicleEntities &&
+    fleetRigs && flames && markerEntity && trafficEntities && trafficRiders && helicopterParts &&
+    traceEntity && flashEntity && rippleEntity && gunEntity && ringEntity);
+  useWorkletEffect(() => {
+    'worklet';
+    if (!renderingEnabled || !canRender) return;
+    return paused.addListener(workletContext.createRunAsync(() => {
+      'worklet';
+      if (!paused.value) choreographer.start();
+    }));
+  });
 
   const renderFrame = useCallback(({timeSinceLastFrame}: FrameInfo) => {
     'worklet';
-    if (!cityAsset || !expansionAsset || !stuntAsset || !districtAsset || !skyDay || !skyNight || !characterSet || !vehicleEntities || !fleetRigs || !flames || !markerEntity ||
+    if (!canRender || !characterSet || !vehicleEntities || !fleetRigs || !flames || !markerEntity ||
       !trafficEntities || !trafficRiders || !helicopterParts || !traceEntity || !flashEntity ||
       !rippleEntity || !gunEntity || !ringEntity) {
-      return;
+      return false;
     }
     // The render runtime keeps the simulation alive when the native surface is recreated.
     const localState = sceneStates().get(sceneId);
-    if (!localState) return;
+    if (!localState) return false;
     const {draw: previous, world, people, traffic} = localState;
+    if (clearSurface.value) {
+      renderer.setClearContent(true);
+      clearSurface.value = false;
+    }
     const aspect = view.getAspectRatio();
     if (!(aspect > 0)) {
-      return;
+      return false;
     }
     if (aspect !== previous.aspect) {
       camera.setLensProjection(previous.lens, aspect, 0.36, 620);
       previous.aspect = aspect;
     }
-    if (paused.value) {
+    const stopped = paused.value;
+    if (stopped && !previous.firstFrame) {
       previous.frameTime = 0;
       resetFrame.value = true;
       previous.nitroRequest = nitroRequest.value;
       previous.handledAction = streetAction.value.id;
       previous.handledTrigger = trigger.value.id;
       previous.harborInteraction = harborInteraction.value;
-      return;
+      // Retain the last frame under overlays while letting the GPU idle.
+      choreographer.stop();
+      return false;
     }
 
-    const dt = frameDelta(timeSinceLastFrame, resetFrame.value);
+    const dt = frameDelta(timeSinceLastFrame, stopped || resetFrame.value);
     if (resetFrame.value || dt === 0) previous.frameTime = 0;
     resetFrame.value = false;
-    // Sustained load only changes offscreen AI scheduling; visible detail stays intact.
-    if (dt > 0.035) {
+    // Reduce distant work after sustained slow frames.
+    if (dt > 1 / 40) {
       previous.slowFrames += dt;
       previous.smoothFrames = 0;
       if (previous.slowFrames > 0.9) previous.reduceDetail = true;
     } else {
       previous.slowFrames = Math.max(0, previous.slowFrames - dt * 0.25);
-      if (dt > 0 && dt <= 0.035) previous.smoothFrames += dt;
+      if (dt > 0 && dt <= 1 / 48) previous.smoothFrames += dt;
       else previous.smoothFrames = 0;
       if (previous.smoothFrames > 10) previous.reduceDetail = false;
     }
-    const backgroundStride = performanceMode || previous.reduceDetail ? 8 : 4;
+    const lowerDetail = performanceMode || previous.reduceDetail;
+    const backgroundStride = lowerDetail ? 8 : 4;
     const wasHurt = previous.hurtTime > 0;
     previous.hurtTime = Math.max(0, previous.hurtTime - dt);
     previous.healDelay = Math.max(0, previous.healDelay - dt);
     if (previous.healDelay === 0) previous.health = Math.min(200, previous.health + 12 * dt);
     previous.time += dt;
+    const animationTick = Math.floor(previous.time * 60);
+    const lastAnimationTick = previous.renderTick;
+    previous.renderTick = animationTick;
     previous.attackBuffer = Math.max(0, previous.attackBuffer - dt);
     const meleeBefore = previous.meleeImpactIn;
     previous.meleeImpactIn = Math.max(0, previous.meleeImpactIn - dt);
@@ -866,11 +900,21 @@ function SceneContent(props: SceneProps) {
     }
     if (!canFight || weapon !== 'fists') previous.meleeImpactIn = 0;
     previous.trafficTime += dt;
-    if (previous.trafficTime >= 1 / 20) {
+    if (previous.trafficTime >= 1 / 20 || previous.firstFrame) {
       const parked = world.trafficReturn;
       updateTraffic(traffic, previous.trafficTime, world.walking ? world.heroX : world.carX, world.walking ? world.heroZ : world.carZ,
-        parked ? parked.x : world.carX, parked ? parked.z : world.carZ, world.walking, people[CROSSING_PEDESTRIAN], people);
+        parked ? parked.x : world.carX, parked ? parked.z : world.carZ, world.walking, people[CROSSING_PEDESTRIAN], people, previous.time);
       previous.trafficTime = 0;
+      for (let group = 0; signalLamps && group < signalLamps.length; group += 1) {
+        const greenAxis = signalGreenAxis(previous.time, group);
+        if (greenAxis === previous.signalAxes[group]) continue;
+        previous.signalAxes[group] = greenAxis;
+        for (let axis = 0; axis < signalLamps[group].length; axis += 1) {
+          const {red, green} = signalLamps[group][axis];
+          if (red) transformManager.setEntityPosition(red, [0, axis === greenAxis ? -120 : 0, 0], false);
+          if (green) transformManager.setEntityPosition(green, [0, axis === greenAxis ? 0 : -120, 0], false);
+        }
+      }
     }
     previous.frameTime += dt;
     while (previous.frameTime >= SIMULATION_STEP) {
@@ -1078,7 +1122,7 @@ function SceneContent(props: SceneProps) {
         transformManager.setEntityPosition(helicopterParts.mainRotor, [0, -120, 0], false);
         previous.mainRotorVisible = false;
       }
-      const trafficRange = insideMall ? 38 : 120;
+      const trafficRange = insideMall ? 38 : lowerDetail ? 98 : 120;
       const wheelRange = 30;
       for (let index = 0; index < trafficEntities.length; index += 1) {
         const entity = trafficEntities[index];
@@ -1090,9 +1134,13 @@ function SceneContent(props: SceneProps) {
           previous.trafficRenderX[index] = NaN;
           continue;
         }
-        const nearby = Math.abs(movingCar.x - focusX) < trafficRange && Math.abs(movingCar.z - focusZ) < trafficRange;
+        const range = Math.max(Math.abs(movingCar.x - focusX), Math.abs(movingCar.z - focusZ));
+        const nearby = range < trafficRange;
         if (nearby) {
-          const advance = movingCar.speed * previous.trafficTime;
+          const farTrafficFrame = Math.floor((animationTick + index) / 2) !== Math.floor((lastAnimationTick + index) / 2);
+          if (lowerDetail && range > 42 && !farTrafficFrame && previous.trafficVisible[index] &&
+            Number.isFinite(previous.trafficRenderX[index])) continue;
+          const advance = Math.min(movingCar.stopGap ?? Infinity, movingCar.speed * previous.trafficTime);
           const x = movingCar.x + Math.sin(movingCar.yaw) * advance;
           const z = movingCar.z + Math.cos(movingCar.yaw) * advance;
           const trainer = index === PUBLIC_HELICOPTER_INDEX;
@@ -1117,7 +1165,7 @@ function SceneContent(props: SceneProps) {
             if (trainer) previous.trainerAltitude = height;
           }
           if (index < TRAFFIC_COUNT && movingCar.speed > 0.3 && !insideMall &&
-            Math.abs(movingCar.x - focusX) < wheelRange && Math.abs(movingCar.z - focusZ) < wheelRange) {
+            range < wheelRange && (range < 16 || farTrafficFrame)) {
             const angle = ((movingCar.distance + advance) / supercars[index].wheelRadius) % (Math.PI * 2);
             for (const wheel of fleetRigs.traffic[index].wheels) {
               transformManager.setEntityRotation(wheel.spin, angle, AXLE, false);
@@ -1267,11 +1315,11 @@ function SceneContent(props: SceneProps) {
     previous.flashVisible = flashVisible;
     const peopleRate = 20;
     previous.peopleTime += dt;
-    const updatePeople = previous.peopleTime >= 1 / peopleRate;
+    const updatePeople = previous.firstFrame || previous.peopleTime >= 1 / peopleRate;
     if (updatePeople) {
       previous.peopleTime %= 1 / peopleRate;
       previous.peopleTick = (previous.peopleTick + 1) % 8;
-      const peopleRange = 51;
+      const peopleRange = lowerDetail ? 43 : 51;
       let counterSlots = 2;
       const personalObstacle = world.altitude < 1 ? {x: world.carX, z: world.carZ, yaw: world.carYaw, length: world.roadLength} : null;
       for (let index = 0; index < people.length; index += 1) {
@@ -1296,19 +1344,29 @@ function SceneContent(props: SceneProps) {
       }
       if (previous.peopleTick % 2 === 1) {
         selectCrowd(people, focusX, focusZ, peopleRange, CROWD_COPIES, previous.peopleVisible,
-          previous.peopleSlots, previous.crowdCandidates, previous.crowdDistances, CROWD_MODEL_COUNT, VISIBLE_CROWD_LIMIT);
+          previous.peopleSlots, previous.crowdCandidates, previous.crowdDistances, CROWD_MODEL_COUNT,
+          lowerDetail ? 27 : VISIBLE_CROWD_LIMIT);
       }
       transformManager.openLocalTransformTransaction();
       try {
         for (let slot = 0; slot < characterSet.people.length; slot += 1) {
           const index = previous.peopleSlots[slot];
           const person = characterSet.people[slot];
+          const transform = previous.peopleTransforms[slot];
           if (index < 0) {
             if (index === -2) transformManager.setEntityPosition(person.entity, [0, -120, 0], false);
             previous.peopleSlots[slot] = -1;
+            transform.index = -1;
             continue;
           }
           const pose = people[index];
+          const stable = pose.impact.time <= 0 && pose.health > 0 && pose.recoil <= 0;
+          if (stable && transform.index === index && transform.x === pose.x && transform.z === pose.z &&
+            transform.yaw === pose.yaw) continue;
+          transform.index = stable ? index : -1;
+          transform.x = pose.x;
+          transform.z = pose.z;
+          transform.yaw = pose.yaw;
           const floor = groundHeight(pose.x, pose.z);
           previous.peopleRenderY[slot] = floor + 1 + pose.impact.lift;
           if (pose.child) {
@@ -1346,7 +1404,8 @@ function SceneContent(props: SceneProps) {
     const followYaw = freeLook ? world.walkingYaw + orbitAngle : carYaw;
     const lockStarted = !freeLook && !previous.cameraLocked;
     previous.cameraLocked = !freeLook;
-    previous.cameraYaw = lockStarted ? followYaw : interpolateAngle(previous.cameraYaw, followYaw, 1 - Math.exp(-8 * dt));
+    previous.cameraYaw = lockStarted || previous.firstFrame ? followYaw :
+      interpolateAngle(previous.cameraYaw, followYaw, 1 - Math.exp(-8 * dt));
     const targetPitch = freeLook ? indoors ? Math.max(-0.47, Math.min(0.50, pitch.value)) : pitch.value : 0;
     previous.cameraPitch = lockStarted ? 0 : previous.cameraPitch + (targetPitch - previous.cameraPitch) * (1 - Math.exp(-12 * dt));
     const backX = -Math.sin(previous.cameraYaw);
@@ -1368,7 +1427,7 @@ function SceneContent(props: SceneProps) {
         break;
       }
     }
-    const blend = restarting || lockStarted || clearance < 1 ? 1 : 1 - Math.exp(-10 * dt);
+    const blend = previous.firstFrame || restarting || lockStarted || clearance < 1 ? 1 : 1 - Math.exp(-10 * dt);
     const shoulder = armed ? 0.53 * clearance : 0;
     const cameraX = focusX + backX * distance * clearance + backZ * shoulder;
     const unclampedCameraY = aimHeight + height * clearance;
@@ -1387,9 +1446,42 @@ function SceneContent(props: SceneProps) {
     previous.cameraTarget[1] = aimHeight + lookUp;
     previous.cameraTarget[2] = focusZ - backZ * lookAhead;
     camera.lookAt(previous.cameraEye, previous.cameraTarget, VERTICAL);
-    const activeSky = dayPhase === 2 ? skyNight : skyDay;
-    transformManager.setEntityPosition(activeSky, previous.cameraEye, false);
-    transformManager.setEntityPosition(dayPhase === 2 ? skyDay : skyNight, [0, -1500, 0], false);
+    const lightCycle = cityLightCycle(previous.time);
+    const nightAmount = lightCycle.phase === 2 ? 1 - lightCycle.blend : lightCycle.nextPhase === 2 ? lightCycle.blend : 0;
+    const nightSky = nightAmount > 0.5;
+    const skyReady = skyAsset?.isValid && skyDome && skyDay && skyNight;
+    const skyLoaded = skyReady && previous.nightSky === undefined;
+    if (skyReady) {
+      if (nightSky !== previous.nightSky) {
+        transformManager.setEntityPosition(nightSky ? skyDay : skyNight, [0, -1500, 0], false);
+        previous.nightSky = nightSky;
+      }
+      transformManager.setEntityPosition(nightSky ? skyNight : skyDay, previous.cameraEye, false);
+      transformManager.setEntityPosition(skyDome, previous.cameraEye, false);
+    }
+    if (skyLoaded || lightCycle.phase !== previous.lightingPhase || lightCycle.blend !== previous.lightingBlend) {
+      const {phase, nextPhase, blend: mix} = lightCycle;
+      const fromLight = CITY_LIGHTS[phase], toLight = CITY_LIGHTS[nextPhase];
+      if (skyAsset?.isValid && skyDome && skyDay && skyNight) {
+        // Resolve materials from the live model because a cached material can outlive its asset.
+        const dome = renderableManager.getMaterialInstanceAt(skyDome, 0);
+        dome.setFloat4Parameter('baseColorFactor', [
+          fromLight.sky[0] + (toLight.sky[0] - fromLight.sky[0]) * mix,
+          fromLight.sky[1] + (toLight.sky[1] - fromLight.sky[1]) * mix,
+          fromLight.sky[2] + (toLight.sky[2] - fromLight.sky[2]) * mix, 1,
+        ]);
+        const overlay = renderableManager.getMaterialInstanceAt(nightSky ? skyNight : skyDay, 0);
+        overlay.setFloat4Parameter('baseColorFactor', [1, 1, 1, Math.abs(1 - 2 * nightAmount)]);
+      }
+      lightManager.setIntensity(sun, fromLight.intensity + (toLight.intensity - fromLight.intensity) * mix);
+      lightManager.setColor(sun, [
+        fromLight.tint[0] + (toLight.tint[0] - fromLight.tint[0]) * mix,
+        fromLight.tint[1] + (toLight.tint[1] - fromLight.tint[1]) * mix,
+        fromLight.tint[2] + (toLight.tint[2] - fromLight.tint[2]) * mix,
+      ]);
+      previous.lightingPhase = phase;
+      previous.lightingBlend = mix;
+    }
     if (escalatorBelts && Math.abs(focusX - districtMall.escalators.upX) < 115 && Math.abs(focusZ - 53) < 95) {
       const run = (districtMall.escalators.south - districtMall.escalators.north) / 30;
       const rise = districtMall.floorHeight / 30;
@@ -1400,10 +1492,11 @@ function SceneContent(props: SceneProps) {
       }
     }
 
+    // Spread 20 Hz crowd skinning across render frames. Combat and newly visible actors update immediately.
     for (let slot = 0; slot < characterSet.people.length; slot += 1) {
       const index = previous.peopleSlots[slot];
       if (index < 0) {
-        previous.peopleAnimated[slot] = false;
+        previous.peopleAnimated[slot] = -1;
         continue;
       }
       const person = characterSet.people[slot];
@@ -1412,9 +1505,12 @@ function SceneContent(props: SceneProps) {
       const inView = animationInView(pose.x, previous.peopleRenderY[slot],
         pose.z, previous.cameraEye, previous.cameraTarget);
       const dx = pose.x - focusX, dz = pose.z - focusZ;
-      const fightingNearby = dx * dx + dz * dz < 144 && (pose.defend > 0 || pose.windup > 0 || pose.recoil > 0);
-      const needsAnimation = inView && (updatePeople || fightingNearby || !previous.peopleAnimated[slot]);
-      previous.peopleAnimated[slot] = inView;
+      const distanceSquared = dx * dx + dz * dz;
+      const fightingNearby = distanceSquared < 144 && (pose.defend > 0 || pose.windup > 0 || pose.recoil > 0);
+      const interval = distanceSquared > 28 ** 2 ? (lowerDetail ? 5 : 4) : 3;
+      const scheduled = Math.floor((animationTick - slot) / interval) !== Math.floor((lastAnimationTick - slot) / interval);
+      const needsAnimation = inView && (scheduled || fightingNearby || previous.peopleAnimated[slot] !== index);
+      previous.peopleAnimated[slot] = inView ? index : -1;
       if (!needsAnimation) continue;
       const talking = !pose.moving && !pose.defend && !pose.recoil && pose.speaker && person.talk >= 0;
       const strike = pose.leftPunch ? person.jab : person.cross;
@@ -1440,12 +1536,13 @@ function SceneContent(props: SceneProps) {
     const bikePickup = world.walking && canInteract && isBike(nearbyTraffic?.vehicle ?? parkedVehicle?.vehicle ?? world.vehicle)
       ? nearbyTraffic?.state === 'moving' ? 'take' : 'ride' : null;
     const availableHarborAction = harborAction(world);
-    if (previous.hudTime >= 0.18 || switching || restarting || dispatching || publicVehicleReleased || world.checkpoint !== lastCheckpoint || world.mission !== lastMission
+    if (previous.firstFrame || previous.hudTime >= 0.18 || switching || restarting || dispatching || publicVehicleReleased || world.checkpoint !== lastCheckpoint || world.mission !== lastMission
       || wasHurt !== (previous.hurtTime > 0)
       || world.walking !== wasWalking || world.exitRequested !== wasExiting
       || hadPace !== (world.heroPace > 0.10) || oldDoor !== previous.door || wasBoosting !== world.boosting
       || wasSwimming !== world.swimming || world.steps !== lastSteps || previous.streetSoundId !== oldSoundId ||
       harborBefore !== world.harborStage || previousHarborAction !== availableHarborAction || wasInsideMall !== insideMall) {
+      previous.firstFrame = false;
       previous.hudTime = 0;
       publish({
         walking: world.walking,
@@ -1499,18 +1596,17 @@ function SceneContent(props: SceneProps) {
         upperFloor,
       });
     }
-  }, [bikeParts, cityAsset, expansionAsset, stuntAsset, districtAsset, escalatorBelts, dayPhase, skyDay, skyNight, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, trafficRiders, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
-    props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, performanceMode, resetFrame,
+  }, [bikeParts, canRender, escalatorBelts, signalLamps, skyAsset, skyDay, skyNight, skyDome, renderableManager, renderer, choreographer, lightManager, sun, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, trafficRiders, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
+    props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, performanceMode, resetFrame, clearSurface,
     jobCommand, vehicleCommand, availableJobs, interaction, stick, orbit, pitch, autoRun, throttle, brake, steerLeft, steerRight,
     climb, nitroRequest, descend, trigger, engineLevel, transformManager, publish]);
 
   return (
     <>
       <CrowdModels onAsset={registerCrowd} />
-      <Skybox colorInHex={lighting.sky} />
-      <EnvironmentalLight key={dayPhase} source={IBL_SOURCE} intensity={lighting.ambient} />
-      <Light type="directional" colorKelvin={lighting.kelvin} intensity={lighting.intensity} direction={lighting.direction} />
-      {renderingEnabled && <FilamentView style={styles.view} enableTransparentRendering={false} renderCallback={renderFrame} />}
+      <Skybox colorInHex="#000000" />
+      <EnvironmentalLight source={IBL_SOURCE} intensity={16_000} />
+      {renderingEnabled && canRender && <FilamentView style={styles.view} enableTransparentRendering={false} renderCallback={renderFrame} />}
     </>
   );
 }
@@ -1518,10 +1614,11 @@ function SceneContent(props: SceneProps) {
 export default function CityScene(props: SceneProps) {
   useCityPerformance(props.renderingEnabled);
   const affectedDevice = Platform.OS === 'android' && Platform.constants.Model === 'RMX3782';
+  const performanceMode = props.performanceMode || affectedDevice;
   return (
     <FilamentScene backend={affectedDevice ? 'vulkan' : undefined} shadowing={false} postProcessing
-      screenSpaceRefraction={false} dynamicResolutionOptions={SCENE_RESOLUTION} antiAliasing="FXAA">
-      <SceneContent {...props} />
+      screenSpaceRefraction={false} dynamicResolutionOptions={SCENE_RESOLUTION} antiAliasing={performanceMode ? 'none' : 'FXAA'}>
+      <SceneContent {...props} performanceMode={performanceMode} />
     </FilamentScene>
   );
 }

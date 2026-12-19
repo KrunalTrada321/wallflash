@@ -1,6 +1,7 @@
 {
   "westLimit": -930,
   "eastLimit": 358,
+  "northGround": {"west": -404, "east": 84, "north": -300, "south": -240},
   "island": {"west": 184, "east": 338, "north": 48, "south": 186},
   "bridge": {"west": 80, "east": 189, "north": 104, "south": 116},
   "roads": [

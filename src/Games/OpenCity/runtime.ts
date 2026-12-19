@@ -1,6 +1,20 @@
 // Keep frame recovery and crowd selection allocation-free on the render worklet.
 export const MAX_FRAME_DELTA = 4 / 60;
 
+export const CITY_LIGHTS = [
+  {sky: [0.39, 0.55, 0.68], intensity: 40_000, tint: [1, 0.76, 0.52]},
+  {sky: [0.22, 0.47, 0.67], intensity: 58_000, tint: [1, 0.89, 0.78]},
+  {sky: [0, 0, 0], intensity: 9_000, tint: [0.62, 0.76, 1]},
+];
+
+export function cityLightCycle(time: number) {
+  'worklet';
+  // Fade into the next lighting state during the last five seconds of each phase.
+  const phase = Math.floor(time / 90) % CITY_LIGHTS.length;
+  const t = Math.max(0, (time % 90 - 85) / 5);
+  return {phase, nextPhase: (phase + 1) % CITY_LIGHTS.length, blend: t * t * (3 - 2 * t)};
+}
+
 export function animationInView(
   x: number,
   y: number,

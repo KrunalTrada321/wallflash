@@ -15,7 +15,7 @@ export function stuntHeight(x: number, z: number) {
     // Bumps use the same segmented profile as the visible mesh.
     const segment = Math.min(15, Math.floor(t * 16));
     const fraction = t * 16 - segment;
-    const shape = stunt.kind === 'ramp' ? t :
+    const shape = stunt.kind === 'ramp' ? 1 - Math.abs(2 * t - 1) :
       Math.sin(segment / 16 * Math.PI) * (1 - fraction) + Math.sin((segment + 1) / 16 * Math.PI) * fraction;
     height = Math.max(height, stunt.height * shape);
   }

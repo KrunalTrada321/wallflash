@@ -1,5 +1,6 @@
 import {runInNewContext} from 'node:vm';
-import {createWorld, dispatchVehicle, restoreLocation, stepWorld} from '../../src/Games/OpenCity/simulation';
+import {createWorld, dispatchVehicle, interactWithVehicle, restoreLocation, stepWorld} from '../../src/Games/OpenCity/simulation';
+import {createTraffic, FIRST_PUBLIC_BIKE_INDEX, updateTraffic} from '../../src/Games/OpenCity/streetLife';
 
 function loadWorklet(worklet) {
   const closure = Object.fromEntries(Object.entries(worklet.__closure).map(([name, value]) => [
@@ -123,4 +124,62 @@ test('a car overlapping a building is put back at its last clear position', () =
   expect(world.carZ).toBe(-37);
   expect(world.speed).toBe(0);
   expect(world.roadRecoveries).toBe(1);
+});
+
+test.each([false, true])('a car can pull away from overlapping traffic and pedestrians (reverse: %s)', reverse => {
+  const world = drivingWorld(0);
+  const direction = reverse ? -1 : 1;
+  const traffic = [{x: world.carX, z: world.carZ - direction * 2.5}];
+  const people = [{x: world.carX, z: world.carZ - direction * 1.6, health: 1}];
+  const start = world.carZ;
+  const step = loadWorklet(stepWorld);
+  for (let i = 0; i < 50; i += 1) {
+    step(world, 0, 0, reverse ? 0 : 1, reverse ? 1 : 0, 0, 0, false, 0, false, traffic, false, people);
+  }
+  expect((world.carZ - start) * direction).toBeGreaterThan(1);
+  expect(world.roadRecoveries).toBe(0);
+});
+
+test.each([1, -1])('the Marina ramp launches cars approaching from either end (%s)', direction => {
+  const world = createWorld();
+  Object.assign(world, {walking: false, carX: direction > 0 ? -29 : -1, carZ: 55,
+    carYaw: direction * Math.PI / 2, speed: 16});
+  let launched = false;
+  for (let i = 0; i < 55; i += 1) {
+    stepWorld(world, 0, 0, 1, 0, 0, 0);
+    launched ||= world.roadAirborne && world.roadY > 1.5;
+  }
+  expect(launched).toBe(true);
+  expect(world.roadRecoveries).toBe(0);
+});
+
+test('a road car can drive onto the new North Harbor ground and turn back', () => {
+  const world = createWorld();
+  expect(restoreLocation(world, {walking: false, vehicle: 'ferrari', x: 64, z: -234, yaw: Math.PI, altitude: 0}, true))
+    .toBe(true);
+  for (let i = 0; i < 240; i += 1) stepWorld(world, 0, 0, 1, 0, 0, 0);
+  expect(world.carZ).toBeLessThan(-270);
+  expect(world.carZ).toBeGreaterThan(-299);
+  const stoppedAt = world.carZ;
+  for (let i = 0; i < 130; i += 1) stepWorld(world, 0, 0, 0, 1, 0, 0);
+  expect(world.carZ).toBeGreaterThan(stoppedAt + 5);
+  expect(world.roadRecoveries).toBe(0);
+});
+
+test.each([0, FIRST_PUBLIC_BIKE_INDEX + 3])('routed vehicle %s stops at a red light and proceeds on green', index => {
+  const traffic = createTraffic();
+  const car = traffic[index];
+  Object.assign(car, {x: traffic[0].x, z: traffic[0].z, yaw: traffic[0].yaw, distance: traffic[0].distance, speed: 12});
+  traffic.forEach((other, i) => {if (i !== index) other.state = 'claimed';});
+  const update = loadWorklet(updateTraffic);
+  for (let i = 0; i < 40; i += 1) update(traffic, 0.05, 800, 800, 800, 800, false, undefined, [], 12 + i * 0.05);
+  expect(car.x).toBeCloseTo(-72.5);
+  expect(car.speed).toBe(0);
+
+  const world = createWorld();
+  Object.assign(world, {heroX: car.x, heroZ: car.z + 1.6});
+  interactWithVehicle(world, traffic.map(vehicle => ({...vehicle})));
+  expect(world.trafficSeat).toBe(index);
+  for (let i = 0; i < 40; i += 1) update(traffic, 0.05, 800, 800, 800, 800, false, undefined, [], 24 + i * 0.05);
+  expect(car.x).toBeGreaterThan(-67);
 });

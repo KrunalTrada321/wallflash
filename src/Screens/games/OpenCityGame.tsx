@@ -174,6 +174,7 @@ export default function OpenCityGame() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [assetsLoaded, setAssetsLoaded] = useState(0);
   const [introDone, setIntroDone] = useState(false);
+  const [landscapeReady, setLandscapeReady] = useState(false);
   const [running, setRunning] = useState(false);
   const [weapon, setWeapon] = useState<Weapon>('fists');
   const [sceneKey, setSceneKey] = useState(0);
@@ -186,6 +187,7 @@ export default function OpenCityGame() {
   const cueId = useRef(0);
   const progressRef = useRef(loaded.progress);
   const lastHud = useRef<GameHud | null>(null);
+  const introDoneRef = useRef(false);
   const lastLocationSave = useRef(0);
   const handledAttempt = useRef(0);
   const jobSerial = useRef(loaded.progress.activeJob ? 1 : 0);
@@ -196,7 +198,7 @@ export default function OpenCityGame() {
   const actionId = useRef(0);
   const mapView = useRef<MapViewport | null>(null);
 
-  const paused = useSharedValue(false);
+  const paused = useSharedValue(true);
   const interaction = useSharedValue(0);
   const harborInteraction = useSharedValue(0);
   const jobCommand = useSharedValue<JobCommand>(loaded.progress.activeJob
@@ -220,7 +222,11 @@ export default function OpenCityGame() {
   const orbit = useUIValue(0);
   const pitch = useUIValue(0);
   const autoRun = useUIValue(false);
-  const finishIntro = useCallback(() => setIntroDone(true), []);
+  const finishIntro = useCallback(() => {
+    introDoneRef.current = true;
+    paused.value = !focusedRef.current || overlayRef.current !== null || AppState.currentState !== 'active';
+    setIntroDone(true);
+  }, [paused]);
   const emitCue = useCallback((type: AudioCue) => {
     cueId.current += 1;
     setCue({type, id: cueId.current});
@@ -281,7 +287,7 @@ export default function OpenCityGame() {
 
   const showOverlay = useCallback((next: Overlay) => {
     overlayRef.current = next;
-    paused.value = next !== null || AppState.currentState !== 'active';
+    paused.value = !introDoneRef.current || !focusedRef.current || next !== null || AppState.currentState !== 'active';
     clearControls();
     setOverlay(next);
   }, [paused, clearControls]);
@@ -293,7 +299,7 @@ export default function OpenCityGame() {
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
-    paused.value = overlayRef.current !== null || AppState.currentState !== 'active';
+    paused.value = !introDoneRef.current || overlayRef.current !== null || AppState.currentState !== 'active';
     Orientation.lockToLandscape();
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!lastHud.current) {
@@ -335,7 +341,7 @@ export default function OpenCityGame() {
     const sub = AppState.addEventListener('change', state => {
       const foreground = state === 'active';
       setActive(foreground);
-      paused.value = !foreground || !focusedRef.current || overlayRef.current !== null;
+      paused.value = !introDoneRef.current || !foreground || !focusedRef.current || overlayRef.current !== null;
       if (!foreground) {
         persistLocation(lastHud.current);
         clearControls();
@@ -349,9 +355,10 @@ export default function OpenCityGame() {
     if (loadedScene || !active || !focused) {
       return;
     }
+    setLoadFailed(false);
     const timer = setTimeout(() => setLoadFailed(true), 25_000);
     return () => clearTimeout(timer);
-  }, [active, focused, loadedScene, sceneKey]);
+  }, [active, assetsLoaded, focused, loadedScene, sceneKey]);
 
   const commit = useCallback((next: Progress) => {
     if (!loaded.readable) {
@@ -401,7 +408,7 @@ export default function OpenCityGame() {
     }
     const previous = lastHud.current;
     lastHud.current = next;
-    if (introDone && Date.now() - lastLocationSave.current >= 2000) persistLocation(next);
+    if (introDoneRef.current && Date.now() - lastLocationSave.current >= 2000) persistLocation(next);
     if (!previous || previous.walking !== next.walking || previous.canInteract !== next.canInteract || previous.bikePickup !== next.bikePickup
       || previous.exitRequested !== next.exitRequested || previous.exitBlocked !== next.exitBlocked
       || previous.attempt !== next.attempt || previous.mission !== next.mission
@@ -486,7 +493,7 @@ export default function OpenCityGame() {
       if (completed) emitCue('result');
       showOverlay('result');
     } else if (updated !== latest) commit(updated);
-  }, [commit, showOverlay, emitCue, clearControls, introDone, persistLocation]);
+  }, [commit, showOverlay, emitCue, clearControls, persistLocation]);
 
   function recenterCamera() {
     orbit.value = 0;
@@ -644,7 +651,8 @@ export default function OpenCityGame() {
     harborStage === 'drive' || harborStage === 'handoff' ? harborObjective : '';
 
   return (
-    <GestureHandlerRootView style={styles.root}>
+    <GestureHandlerRootView style={styles.root} onLayout={({nativeEvent: {layout}}) =>
+      setLandscapeReady(layout.width >= layout.height && layout.height > 0)}>
       {focused && <StatusBar hidden />}
       <GameScene
         key={`scene-${sceneKey}`}
@@ -675,7 +683,7 @@ export default function OpenCityGame() {
         harborInteraction={harborInteraction}
         resumeHarborStage={loaded.progress.harborStage}
         performanceMode={progress.graphics === 'performance'}
-        renderingEnabled={active && focused && overlay !== 'wallet' && overlay !== 'map'}
+        renderingEnabled={active && focused && landscapeReady}
         onHud={onHud}
         onAssetsLoaded={setAssetsLoaded}
       />

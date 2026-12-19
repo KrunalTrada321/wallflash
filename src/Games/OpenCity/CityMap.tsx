@@ -1,7 +1,7 @@
-import React, {memo, useMemo, useRef, useState} from 'react';
+import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {Gesture, GestureDetector} from 'react-native-gesture-handler';
-import Animated, {runOnJS, useAnimatedProps, useSharedValue} from 'react-native-reanimated';
+import Animated, {runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming} from 'react-native-reanimated';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Svg, {Circle, G, Line, Path, Polyline, Rect, Text as MapText} from 'react-native-svg';
 import type {GameHud} from './CityScene';
@@ -14,8 +14,9 @@ import {LANDMARKS, type Waypoint, type WorldPoint} from './navigation';
 import {AIR_PADS, CAMPAIGN, DEPOT, ISLAND, PUBLIC_HELIPAD, type MissionId} from './campaign';
 
 const {west, east, north, south} = city.bounds;
-const CITY_BOUNDS = {x: expansion.westLimit - 7, z: north - 7,
-  width: expansion.eastLimit - expansion.westLimit + 14, height: south - north + 14};
+const northGround = expansion.northGround;
+const CITY_BOUNDS = {x: expansion.westLimit - 7, z: northGround.north - 7,
+  width: expansion.eastLimit - expansion.westLimit + 14, height: south - northGround.north + 14};
 const MALL_BOUNDS = {x: city.harbor.mall.west - 3, z: city.harbor.mall.north - 3, width: 51, height: 28};
 const MALL_WIDTH = city.harbor.mall.east - city.harbor.mall.west;
 const MALL_DEPTH = city.harbor.mall.south - city.harbor.mall.north;
@@ -52,6 +53,8 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
   return (
     <>
       <Rect x={west} y={north} width={east - west} height={south - north} fill="#233c3b" />
+      <Rect x={northGround.west} y={northGround.north} width={northGround.east - northGround.west}
+        height={northGround.south - northGround.north} fill="#233c3b" />
       <Rect x={expansion.westLimit} y={north} width={west - expansion.westLimit} height={south - north} fill="#3a5346" />
       <Rect x={airport.west} y={airport.north} width={airport.east - airport.west} height={airport.south - airport.north}
         fill="#56696d" stroke="#93a5a7" strokeWidth={1} />
@@ -134,14 +137,24 @@ const Streets = memo(function Streets({full}: {full: boolean}) {
   );
 });
 
-const CityLayers = memo(function CityLayers({hud, full = false, indoor = false, destination, path, missions}: {
-  hud: GameHud; full?: boolean; indoor?: boolean; destination: Waypoint | null; path: WorldPoint[];
+function PlayerMarker() {
+  return (
+    <>
+      <Circle r={5.4} fill="#172c32" opacity={0.9} />
+      <Path d="M 0 -4.4 L 3.35 3.35 L 0 2 L -3.35 3.35 Z" fill="#f6fff7" />
+    </>
+  );
+}
+
+const CityLayers = memo(function CityLayers({hud, full = false, indoor = false, destination, path, missions, headingUp = false}: {
+  hud: GameHud; full?: boolean; indoor?: boolean; destination: Waypoint | null; path: WorldPoint[]; headingUp?: boolean;
   missions: MissionMarker[];
 }) {
   const bounds = indoor ? MALL_BOUNDS : CITY_BOUNDS;
   const marker = indoor ? 0.23 : 1;
   const end = path[path.length - 1] || destination;
   const upper = hud.upperFloor;
+  const routeLine = useMemo(() => path.map(({x, z}) => `${x},${z}`).join(' '), [path]);
   return (
     <>
       {indoor ? (
@@ -177,7 +190,7 @@ const CityLayers = memo(function CityLayers({hud, full = false, indoor = false, 
       })}
       {end && (!indoor || path.length > 0 || destination?.id === 'counter') && (
         <>
-          {path.length > 1 && <Polyline points={path.map(({x, z}) => `${x},${z}`).join(' ')} fill="none"
+          {path.length > 1 && <Polyline points={routeLine} fill="none"
             stroke="#8eebbf" strokeWidth={1.9 * marker} strokeLinejoin="round" opacity={0.9} />}
           <Circle cx={end.x} cy={end.z} r={3.55 * marker} fill="#8eebbf" stroke="#16342e" strokeWidth={marker} />
         </>
@@ -189,10 +202,9 @@ const CityLayers = memo(function CityLayers({hud, full = false, indoor = false, 
         <Circle cx={hud.personalParking.x} cy={hud.personalParking.z} r={3.15}
           fill="#dbc0ff" stroke="#392352" strokeWidth={0.95} />
       )}
-      <G transform={`translate(${hud.x}, ${hud.z}) rotate(${180 - hud.yaw * 180 / Math.PI}) scale(${marker})`}>
-        <Circle r={5.4} fill="#172c32" opacity={0.9} />
-        <Path d="M 0 -4.4 L 3.35 3.35 L 0 2 L -3.35 3.35 Z" fill="#f6fff7" />
-      </G>
+      {!headingUp && <G transform={`translate(${hud.x}, ${hud.z}) rotate(${180 - hud.yaw * 180 / Math.PI}) scale(${marker})`}>
+        <PlayerMarker />
+      </G>}
     </>
   );
 });
@@ -201,17 +213,44 @@ type MapData = {hud: GameHud; destination: Waypoint | null; path: WorldPoint[]; 
 
 export function Minimap({hud, destination, path, missions, open}: MapData & {open: () => void}) {
   const indoor = hud.insideMall;
+  const headingTarget = useRef(hud.yaw - Math.PI);
+  const heading = useSharedValue(headingTarget.current);
+  const mapX = useSharedValue(hud.x);
+  const mapZ = useSharedValue(hud.z);
+  useEffect(() => {
+    const turn = hud.yaw - Math.PI - headingTarget.current;
+    headingTarget.current += Math.atan2(Math.sin(turn), Math.cos(turn));
+    heading.value = withTiming(headingTarget.current, {duration: 160});
+    mapX.value = withTiming(hud.x, {duration: 160});
+    mapZ.value = withTiming(hud.z, {duration: 160});
+  }, [heading, mapX, mapZ, hud.x, hud.z, hud.yaw]);
+  const mapHeading = useAnimatedProps(() => {
+    const cos = Math.cos(heading.value);
+    const sin = Math.sin(heading.value);
+    return {matrix: [cos, sin, -sin, cos, -mapX.value * cos + mapZ.value * sin, -mapX.value * sin - mapZ.value * cos]};
+  });
+  const northHeading = useAnimatedStyle(() => ({
+    transform: [{rotate: `${heading.value}rad`}],
+  }));
   const viewBox = indoor ? `${MALL_BOUNDS.x} ${MALL_BOUNDS.z} ${MALL_BOUNDS.width} ${MALL_BOUNDS.height}`
-    : hud.walking ? `${hud.x - 83} ${hud.z - 40} 166 80` : `${hud.x - 117} ${hud.z - 57} 234 114`;
+    : hud.walking ? '-83 -48 166 80' : '-117 -69 234 114';
   return (
     <Pressable accessibilityRole="button" accessibilityLabel="Open full city map" onPress={open}
       style={({pressed}) => [styles.mini, pressed && styles.pressed]}>
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
         <Svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio={indoor ? 'xMidYMid meet' : 'xMidYMid slice'}>
-          <CityLayers hud={hud} full={indoor} indoor={indoor} destination={destination} path={path} missions={missions} />
+          {indoor ? <CityLayers hud={hud} full indoor destination={destination} path={path} missions={missions} /> : (
+            <>
+              <AnimatedMapGroup animatedProps={mapHeading}>
+                <CityLayers hud={hud} destination={destination} path={path} missions={missions} headingUp />
+              </AnimatedMapGroup>
+              <PlayerMarker />
+            </>
+          )}
         </Svg>
       </View>
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <View pointerEvents="none" style={styles.compass}>
+        {!indoor && <Animated.View style={northHeading}><Ionicons name="arrow-up" size={12} color="#eff8ee" /></Animated.View>}
         <Text style={styles.north}>N</Text>
       </View>
     </Pressable>
@@ -425,7 +464,8 @@ const styles = StyleSheet.create({
   mini: {width: 174, height: 84, backgroundColor: '#153943', borderColor: '#dcadd978',
     borderWidth: 1, borderRadius: 12, overflow: 'hidden'},
   pressed: {opacity: 0.8},
-  north: {position: 'absolute', left: 6, top: 4, fontSize: 10, color: '#eff8ee', fontWeight: '900',
+  compass: {position: 'absolute', left: 6, top: 4, flexDirection: 'row', alignItems: 'center'},
+  north: {fontSize: 10, color: '#eff8ee', fontWeight: '900',
     textShadowColor: '#142124', textShadowRadius: 4, textShadowOffset: {width: 0, height: 1}},
   full: {...StyleSheet.absoluteFillObject, backgroundColor: '#112326', paddingHorizontal: 10, paddingVertical: 8, gap: 6},
   heading: {flexDirection: 'row', alignItems: 'center', gap: 11},

@@ -187,11 +187,17 @@ export function interactHarbor(world: World) {
   }
 }
 
+export function northEdge(x: number, radius = 0) {
+  'worklet';
+  const ground = expansion.northGround;
+  return x - radius >= ground.west && x + radius <= ground.east ? ground.north : city.bounds.north;
+}
+
 export function freeSpace(x: number, z: number, radius: number, allowWater = false) {
   'worklet';
-  const {east, north, south} = city.bounds;
+  const {east, south} = city.bounds;
   if (x - radius < expansion.westLimit + 1 || x + radius > expansion.eastLimit
-    || z - radius < north + 1 || z + radius > south - 1) {
+    || z - radius < northEdge(x, radius) + 1 || z + radius > south - 1) {
     return false;
   }
   if (districtMallWall(x, z)) return false;
@@ -223,6 +229,7 @@ function baseGroundHeight(x: number, z: number) {
   'worklet';
   if (isIsland(x, z)) return 0.18;
   if (x > city.bounds.east) return city.water.surface - 1.0;
+  if (z < expansion.northGround.south) return 0;
   if (isInsideGalleria(x, z)) return 0.18 + galleriaHeight(x, z);
   const column = (x - highlands.west) / highlands.step;
   const row = (z - highlands.north) / highlands.step;
@@ -269,12 +276,13 @@ export type TrafficCar = TrafficPosition & {
   length?: number;
 };
 
-function carFits(x: number, z: number, yaw: number, traffic: readonly TrafficPosition[], parked?: TrafficPosition | null, length = 4.56, people: readonly PersonPosition[] = [], canKnockBack = false) {
+function carFits(x: number, z: number, yaw: number, traffic: readonly TrafficPosition[], parked?: TrafficPosition | null, length = 4.56, people: readonly PersonPosition[] = [], canKnockBack = false, from?: Parking) {
   'worklet';
   const radius = length < 3 ? 0.48 : CAR_RADIUS;
   const endOffset = length / 2 - radius;
-  const dx = Math.sin(yaw) * endOffset;
-  const dz = Math.cos(yaw) * endOffset;
+  const sin = Math.sin(yaw), cos = Math.cos(yaw);
+  const dx = sin * endOffset;
+  const dz = cos * endOffset;
   if (isInsideGalleria(x, z) || isInsideGalleria(x + dx, z + dz) || isInsideGalleria(x - dx, z - dz) ||
     insideDistrictMall(x, z) || insideDistrictMall(x + dx, z + dz) || insideDistrictMall(x - dx, z - dz)) return false;
   if (!freeSpace(x + dx, z + dz, radius) || !freeSpace(x - dx, z - dz, radius)) return false;
@@ -286,17 +294,32 @@ function carFits(x: number, z: number, yaw: number, traffic: readonly TrafficPos
     const xx = x - car.x;
     const zz = z - car.z;
     if (Math.abs(xx) > 2.2 + endOffset || Math.abs(zz) > 2.2 + endOffset) continue;
-    if ((xx + dx) ** 2 + (zz + dz) ** 2 < limit || (xx - dx) ** 2 + (zz - dz) ** 2 < limit) {
-      return false;
-    }
+    const along = xx * sin + zz * cos;
+    const distance = (xx * cos - zz * sin) ** 2 + Math.max(0, Math.abs(along) - endOffset) ** 2;
+    if (distance >= limit) continue;
+    if (!from) return false;
+    const oldX = from.x - car.x, oldZ = from.z - car.z;
+    const oldSin = Math.sin(from.yaw), oldCos = Math.cos(from.yaw);
+    const oldAlong = oldX * oldSin + oldZ * oldCos;
+    const before = (oldX * oldCos - oldZ * oldSin) ** 2 + Math.max(0, Math.abs(oldAlong) - endOffset) ** 2;
+    // A traffic car can drift into a stopped player between simulation steps.
+    if (before >= limit || distance < before ||
+      distance === before && xx * xx + zz * zz <= oldX * oldX + oldZ * oldZ) return false;
   }
   for (const person of people) {
     if (person.health <= 0 || person.impact?.time || canKnockBack && person.impact && !person.child ||
       Math.abs(person.x - x) > length + 2 || Math.abs(person.z - z) > length + 2) continue;
     const px = person.x - x; const pz = person.z - z;
-    const along = Math.sin(yaw) * px + Math.cos(yaw) * pz;
-    const side = Math.cos(yaw) * px - Math.sin(yaw) * pz;
-    if (Math.abs(along) < length / 2 + 0.35 && Math.abs(side) < radius + 0.35) return false;
+    const along = (sin * px + cos * pz) / (length / 2 + 0.35);
+    const side = (cos * px - sin * pz) / (radius + 0.35);
+    if (Math.abs(along) >= 1 || Math.abs(side) >= 1) continue;
+    if (!from) return false;
+    const ox = person.x - from.x, oz = person.z - from.z;
+    const oldSin = Math.sin(from.yaw), oldCos = Math.cos(from.yaw);
+    const oldAlong = (oldSin * ox + oldCos * oz) / (length / 2 + 0.35);
+    const oldSide = (oldCos * ox - oldSin * oz) / (radius + 0.35);
+    if (Math.abs(oldAlong) >= 1 || Math.abs(oldSide) >= 1 ||
+      along * along + side * side <= oldAlong * oldAlong + oldSide * oldSide) return false;
   }
   return true;
 }
@@ -450,7 +473,7 @@ function heroFits(world: World, x: number, z: number, traffic: readonly TrafficP
   }
   if (world.lift > 1.4) {
     const elevation = groundHeight(world.heroX, world.heroZ) + world.lift;
-    return x > expansion.westLimit + 1 && x < expansion.eastLimit && z > city.bounds.north + 1 &&
+    return x > expansion.westLimit + 1 && x < expansion.eastLimit && z > northEdge(x) + 1 &&
       z < city.bounds.south - 1 && cameraClearance(x, elevation + 0.65, z);
   }
   const dx = x - world.carX;
@@ -525,7 +548,7 @@ function exitVehicle(world: World) {
     for (const side of [1, -1]) {
       const x = world.carX + Math.cos(world.carYaw) * side * 1.9;
       const z = world.carZ - Math.sin(world.carYaw) * side * 1.9;
-      if (x > expansion.westLimit + 1 && x < expansion.eastLimit && z > city.bounds.north + 1 &&
+      if (x > expansion.westLimit + 1 && x < expansion.eastLimit && z > northEdge(x) + 1 &&
         z < city.bounds.south - 1 && cameraClearance(x, altitude + 0.65, z)) {
         exitX = x;
         exitZ = z;
@@ -840,7 +863,7 @@ function flyRoadVehicle(world: World, steer: number, dt: number, traffic: readon
   for (let step = 1; step <= steps && !blocked; step += 1) {
     const t = step / steps, x = originX + dx * t, z = originZ + dz * t;
     const bottom = world.roadY + (y - world.roadY) * t;
-    if (x < expansion.westLimit + 2 || x > expansion.eastLimit - 2 || z < city.bounds.north + 2 || z > city.bounds.south - 2) {blocked = true; break;}
+    if (x < expansion.westLimit + 2 || x > expansion.eastLimit - 2 || z < northEdge(x, sideWidth) + 2 || z > city.bounds.south - 2) {blocked = true; break;}
     for (let corner = 0; corner < 4; corner += 1) {
       const along = corner < 2 ? halfLength : -halfLength, side = corner % 2 ? sideWidth : -sideWidth;
       const cx = x + Math.sin(world.carYaw) * along + Math.cos(world.carYaw) * side;
@@ -923,7 +946,7 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
   world.steering += ((world.exitRequested ? 0 : steer) - world.steering) * (1 - Math.exp(-16 * dt));
   const grip = Math.min(1, Math.abs(speed) / 2.2);
   const turnRate = (bike ? 2.0 * bike.handling : 2.0 * world.roadGrip) / (1 + Math.abs(speed) * (bike ? 0.047 : 0.055));
-  const yaw = world.carYaw - world.steering * Math.sign(speed) * grip * turnRate * dt;
+  let yaw = world.carYaw - world.steering * Math.sign(speed) * grip * turnRate * dt;
   const dx = Math.sin(yaw) * speed * dt;
   const dz = Math.cos(yaw) * speed * dt;
   let nextX = world.carX + dx;
@@ -931,12 +954,23 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
   const backup = world.trafficReturn;
   const parked = backup && VEHICLES[backup.vehicle].mode === 'road' ? backup : null;
   const impactSpeed = Math.abs(speed);
+  const from = {x: world.carX, z: world.carZ, yaw: world.carYaw};
   const onRoof = oldGround > groundHeight(world.carX, world.carZ) + 1.4;
   const canKnockBack = impactSpeed >= 5 && !onRoof;
   let canMove = onRoof
     ? cameraClearance(nextX, oldGround + 0.8, nextZ) && nextX > expansion.westLimit + 2 &&
-      nextX < expansion.eastLimit - 2 && nextZ > city.bounds.north + 2 && nextZ < city.bounds.south - 2
-    : carFits(nextX, nextZ, yaw, traffic, parked, world.roadLength, people, canKnockBack);
+      nextX < expansion.eastLimit - 2 && nextZ > northEdge(nextX) + 2 && nextZ < city.bounds.south - 2
+    : carFits(nextX, nextZ, yaw, traffic, parked, world.roadLength, people, canKnockBack, from);
+  if (!canMove && !onRoof && impactSpeed > 0.01 && yaw !== from.yaw) {
+    const straightX = from.x + Math.sin(from.yaw) * speed * dt;
+    const straightZ = from.z + Math.cos(from.yaw) * speed * dt;
+    if (carFits(straightX, straightZ, from.yaw, traffic, parked, world.roadLength, people, canKnockBack, from)) {
+      nextX = straightX;
+      nextZ = straightZ;
+      yaw = from.yaw;
+      canMove = true;
+    }
+  }
   if (!canMove && !onRoof && impactSpeed > 0.01) {
     const xFirst = Math.abs(dx) >= Math.abs(dz);
     for (const slideX of [xFirst, !xFirst]) {
@@ -944,7 +978,7 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
       if (Math.abs(distance) < 0.001) continue;
       const slideToX = slideX ? nextX : world.carX;
       const slideToZ = slideX ? world.carZ : nextZ;
-      if (carFits(slideToX, slideToZ, yaw, traffic, parked, world.roadLength, people)) {
+      if (carFits(slideToX, slideToZ, yaw, traffic, parked, world.roadLength, people, false, from)) {
         nextX = slideToX;
         nextZ = slideToZ;
         speed = Math.sign(speed) * Math.abs(distance) / dt * 0.65;
@@ -997,11 +1031,12 @@ function drive(world: World, steer: number, gas: number, brake: number, level: n
       world.roadSafe.yaw = yaw;
     }
   } else {
-    speed = 0;
     // Allow the wheels to turn the car away from an obstacle if the new footprint is clear.
-    if (carFits(world.carX, world.carZ, yaw, traffic, parked, world.roadLength, people)) {
-      world.carYaw = yaw;
+    const escapeYaw = from.yaw - world.steering * Math.sign(speed) * Math.max(grip, 0.35) * turnRate * dt;
+    if (escapeYaw !== from.yaw && carFits(from.x, from.z, escapeYaw, traffic, parked, world.roadLength, people, false, from)) {
+      world.carYaw = escapeYaw;
     }
+    speed = 0;
   }
   world.speed = speed;
   const floor = roadSupport(world.carX, world.carZ, world.carYaw, world.roadLength, oldGround + 0.2);
@@ -1089,7 +1124,7 @@ function flyPlane(world: World, steer: number, gas: number, brake: number, climb
   const height = oldGround + world.altitude;
   const grounded = world.altitude <= 0.18;
   const airportGround = x > airport.west && x < airport.east && z > airport.north && z < airport.south;
-  const inBounds = x > expansion.westLimit + 2 && x < expansion.eastLimit - 2 && z > city.bounds.north + 2 && z < city.bounds.south - 2;
+  const inBounds = x > expansion.westLimit + 2 && x < expansion.eastLimit - 2 && z > northEdge(x) + 2 && z < city.bounds.south - 2;
   const aboveMall = !insideDistrictMall(x, z) || height > districtMall.floorHeight * districtMall.floors + 1;
   const clear = grounded ? airportGround : aboveMall && height > nextGround + 0.1 && cameraClearance(x, height + 1, z);
   if (inBounds && clear) {

@@ -19,7 +19,6 @@ type Props = {
 export default function CityLoading({assets, ready, failed, finish, retry, back}: Props) {
   const drift = useRef(new Animated.Value(0)).current;
   const intro = useRef(new Animated.Value(0)).current;
-  const fade = useRef(new Animated.Value(1)).current;
   const progress = useRef(new Animated.Value(0)).current;
   const fraction = ready ? 1 : Math.min(0.92, 0.06 + assets / CITY_ASSET_COUNT * 0.86);
   const status = failed ? 'The city couldn’t load.' :
@@ -43,15 +42,12 @@ export default function CityLoading({assets, ready, failed, finish, retry, back}
 
   useEffect(() => {
     if (!ready) return;
-    const reveal = Animated.timing(fade, {
-      toValue: 0, delay: 290, duration: 420, easing: Easing.inOut(Easing.cubic), useNativeDriver: true,
-    });
-    reveal.start(({finished}) => { if (finished) finish(); });
-    return () => reveal.stop();
-  }, [ready, fade, finish]);
+    const reveal = setTimeout(finish, 250);
+    return () => clearTimeout(reveal);
+  }, [ready, finish]);
 
   return (
-    <Animated.View style={[styles.screen, {opacity: fade}]} accessibilityViewIsModal>
+    <View style={styles.screen} accessibilityViewIsModal>
       <Animated.Image source={cover} resizeMode="cover" style={[styles.cover, {transform: [
         {scale: drift.interpolate({inputRange: [0, 1], outputRange: [1.035, 1.16]})},
         {translateX: drift.interpolate({inputRange: [0, 1], outputRange: [0, -12]})},
@@ -87,7 +83,7 @@ export default function CityLoading({assets, ready, failed, finish, retry, back}
           </View>
         )}
       </View>
-    </Animated.View>
+    </View>
   );
 }
 

@@ -153,8 +153,8 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion 36
         missingDimensionStrategy "store", "play"
-        versionCode 48 
-        versionName "1.48"   
+        versionCode 49 
+        versionName "1.49"   
          
         // ✅ Only build ABIs you need 
         ndk {

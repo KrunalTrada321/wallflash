@@ -184,11 +184,28 @@ def disk(mesh, center, radius, color, scale_y=1):
     rx, rz = math.cos(theta), -math.sin(theta)
     border = [(x + rx * math.cos(t) * radius, y + math.sin(t) * radius * scale_y,
                z + rz * math.cos(t) * radius) for t in (math.tau * i / 40 for i in range(40))]
-    mesh.face(border[::-1], (-math.sin(theta), 0, -math.cos(theta)), color)
+    mesh.face(border[::-1], (-math.sin(theta), 0, -math.cos(theta)), color, 'sky_overlay')
 
 
-def build_sky():
-    day, night = Mesh(), Mesh()
+def build_sky(output=SCENE_MODELS):
+    day, night, dome = Mesh(), Mesh(), Mesh()
+    def dome_point(column, row):
+        yaw = math.tau * column / 32
+        pitch = math.pi * (row / 16 - .5)
+        radius = 600 * math.cos(pitch)
+        return (radius * math.sin(yaw), 600 * math.sin(pitch), radius * math.cos(yaw))
+
+    for row in range(16):
+        for column in range(32):
+            a, b = dome_point(column, row), dome_point(column + 1, row)
+            c, d = dome_point(column + 1, row + 1), dome_point(column, row + 1)
+            points = [a, d, c, b]
+            if row == 0:
+                points.pop()
+            elif row == 15:
+                points.pop(2)
+            norm = math.sqrt(sum(value * value for value in a))
+            dome.face(points, tuple(-value / norm for value in a), '#ffffff')
     x, y, z = (326, 76, 183)
     for i, color in enumerate(('#b1cad9', '#c0cfda', '#d3d8d8', '#e4dfcc', '#f3e8c2', '#fff5cb', '#ffffea')):
         shrink = 29 - i * 3.25
@@ -200,7 +217,7 @@ def build_sky():
             return (x + math.cos(theta) * math.cos(a) * radius, y + math.sin(a) * radius,
                     z - math.sin(theta) * math.cos(a) * radius)
         day.face([point(23, angle + .04), point(40 if i % 3 == 0 else 33, angle), point(23, angle - .04)],
-                 (-math.sin(theta), 0, -math.cos(theta)), '#d7dcd5')
+                 (-math.sin(theta), 0, -math.cos(theta)), '#d7dcd5', 'sky_overlay')
     mx, my, mz = (-245, 112, 295)
     disk(night, (mx, my, mz), 17, '#dbe4fa')
     disk(night, (mx * .996 + 6, my + 4, mz * .996 + 5), 15, '#121b30')
@@ -214,8 +231,10 @@ def build_sky():
         rx, rz = math.cos(angle) * size, -math.sin(angle) * size
         night.face([(x - rx, y - size, z - rz), (x - rx, y + size, z - rz),
                     (x + rx, y + size, z + rz), (x + rx, y - size, z + rz)],
-                   (-math.sin(angle), 0, -math.cos(angle)), randomizer.choice(('#c2d5f3', '#ecf3ff', '#f4e7cd')))
-    Mesh().write('city_sky', unlit=True, parts=[('sky_day', day, None, None), ('sky_night', night, None, None)], output=SCENE_MODELS)
+                   (-math.sin(angle), 0, -math.cos(angle)), randomizer.choice(('#c2d5f3', '#ecf3ff', '#f4e7cd')), 'sky_overlay')
+    Mesh().write('city_sky', unlit=True, parts=[
+        ('sky_day', day, None, None), ('sky_night', night, None, None), ('sky_dome', dome, None, None),
+    ], output=output)
 
 
 if __name__ == '__main__':

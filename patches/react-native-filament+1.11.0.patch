@@ -22,7 +22,7 @@ diff --git a/node_modules/react-native-filament/android/src/main/java/com/margel
  import com.facebook.react.uimanager.ThemedReactContext;
  import com.facebook.react.uimanager.UIManagerHelper;
  import com.facebook.react.uimanager.events.Event;
-@@ -61,6 +63,35 @@
+@@ -61,6 +63,51 @@
  
      public void setEnableTransparentRendering(boolean enable) {
          textureView.setOpaque(!enable);
@@ -35,6 +35,7 @@ diff --git a/node_modules/react-native-filament/android/src/main/java/com/margel
 +            // Use a compositor surface to avoid a synchronous SurfaceTexture callback
 +            // from the Vulkan presentation thread while ART is suspending threads.
 +            SurfaceView surfaceView = new SurfaceView(getContext());
++            resizeRenderBuffer(surfaceView, getWidth(), getHeight());
 +            surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
 +                @Override
 +                public void surfaceCreated(@NonNull SurfaceHolder holder) {
@@ -57,4 +58,129 @@ diff --git a/node_modules/react-native-filament/android/src/main/java/com/margel
 +        }
      }
  
++    private static void resizeRenderBuffer(SurfaceView view, int width, int height) {
++        if (width > 0 && height > 0) {
++            // Keep the game surface slightly smaller than its on-screen bounds.
++            view.getHolder().setFixedSize(Math.round(width * 0.90f), Math.round(height * 0.90f));
++        }
++    }
++
++    @Override
++    protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
++        super.onSizeChanged(width, height, oldWidth, oldHeight);
++        if (getChildAt(0) instanceof SurfaceView) {
++            resizeRenderBuffer((SurfaceView) getChildAt(0), width, height);
++        }
++    }
++
      private void setupView() {
+diff --git a/node_modules/react-native-filament/android/src/main/java/com/margelo/filament/FilamentChoreographer.java b/node_modules/react-native-filament/android/src/main/java/com/margelo/filament/FilamentChoreographer.java
+--- a/node_modules/react-native-filament/android/src/main/java/com/margelo/filament/FilamentChoreographer.java
++++ b/node_modules/react-native-filament/android/src/main/java/com/margelo/filament/FilamentChoreographer.java
+@@ -21,37 +21,50 @@
+     @Keep
+     private final HybridData mHybridData;
+     private final Choreographer choreographer;
+-    private boolean isRunning;
++    private Choreographer.FrameCallback frameCallback;
++    private int generation;
+
+     public FilamentChoreographer() {
+         mHybridData = initHybrid();
+         choreographer = Choreographer.getInstance();
+     }
+
+-    private void onFrameCallback(long timestamp) {
+-        if (!isRunning) return;
++    private void onFrameCallback(long timestamp, int scheduledGeneration) {
++        synchronized (this) {
++            if (frameCallback == null || scheduledGeneration != generation) return;
++        }
+         onFrame(timestamp);
+-        choreographer.postFrameCallback(this::onFrameCallback);
++        synchronized (this) {
++            // A frame from the previous run must not start a second render loop.
++            if (frameCallback != null && scheduledGeneration == generation) {
++                choreographer.postFrameCallback(frameCallback);
++            }
++        }
+     }
+
+-    /** @noinspection unused */
++    /**
++     * @noinspection unused
++     */
+     @DoNotStrip
+     @Keep
+     private synchronized void start() {
+-        if (!isRunning) {
+-            isRunning = true;
+-            choreographer.postFrameCallback(this::onFrameCallback);
++        if (frameCallback == null) {
++            int scheduledGeneration = ++generation;
++            frameCallback = timestamp -> onFrameCallback(timestamp, scheduledGeneration);
++            choreographer.postFrameCallback(frameCallback);
+             Log.d("FilamentChoreographer", "Started choreographer!");
+         }
+     }
+
+-    /** @noinspection unused */
++    /**
++     * @noinspection unused
++     */
+     @DoNotStrip
+     @Keep
+     private synchronized void stop() {
+-        if (isRunning) {
+-            isRunning = false;
+-            choreographer.removeFrameCallback(this::onFrameCallback);
++        if (frameCallback != null) {
++            choreographer.removeFrameCallback(frameCallback);
++            frameCallback = null;
+             Log.d("FilamentChoreographer", "Stopped choreographer!");
+         }
+     }
+diff --git a/node_modules/react-native-filament/src/react/FilamentView.tsx b/node_modules/react-native-filament/src/react/FilamentView.tsx
+--- a/node_modules/react-native-filament/src/react/FilamentView.tsx
++++ b/node_modules/react-native-filament/src/react/FilamentView.tsx
+@@ -3,7 +3,7 @@
+ import FilamentNativeView, { type FilamentViewNativeType, type NativeProps } from '../native/specs/FilamentViewNativeComponent'
+ import { reportWorkletError, wrapWithErrorHandler } from '../ErrorUtils'
+ import { FilamentContext } from '../hooks/useFilamentContext'
+-import { RenderCallback, SwapChain } from 'react-native-filament'
++import type { FrameInfo, SwapChain } from 'react-native-filament'
+ import type { SurfaceProvider, FilamentView as RNFFilamentView } from '../native/FilamentViewTypes'
+ import { Listener } from '../types/Listener'
+ import { findNodeHandle, GestureResponderEvent } from 'react-native'
+@@ -17,11 +17,11 @@
+
+ export interface FilamentProps extends PublicNativeProps {
+   /**
+-   * This function will be called every frame. You can use it to update your scene.
++   * Updates the scene before drawing. Return false to keep the previous frame.
+    *
+    * @note Don't call any methods on `engine` here - this will lead to deadlocks!
+    */
+-  renderCallback: RenderCallback
++  renderCallback: (frameInfo: FrameInfo) => boolean | void
+ }
+
+ type RefType = InstanceType<FilamentViewNativeType>
+@@ -73,7 +73,7 @@
+   }
+
+   private latestToken = 0
+-  private updateRenderCallback = async (callback: RenderCallback, swapChain: SwapChain) => {
++  private updateRenderCallback = async (callback: FilamentProps['renderCallback'], swapChain: SwapChain) => {
+     const currentToken = ++this.latestToken
+     const { renderer, view, workletContext, choreographer } = this.getContext()
+
+@@ -104,7 +104,7 @@
+           }
+
+           try {
+-            callback(frameInfo)
++            if (callback(frameInfo) === false) return
+
+             if (renderer.beginFrame(swapChain, frameInfo.timestamp)) {
+               renderer.render(view)

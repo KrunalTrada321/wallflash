@@ -13,6 +13,7 @@ jest.mock('../../src/assets/game/open-city/scene/westhaven.glb', () => 7);
 jest.mock('../../src/assets/game/open-city/scene/city_sky.glb', () => 8);
 jest.mock('../../src/assets/game/open-city/scene/passenger_jet.glb', () => 9);
 jest.mock('../../src/assets/game/open-city/scene/taildragger.glb', () => 10);
+jest.mock('../../src/assets/game/open-city/scene/traffic_distance.glb', () => 11);
 jest.mock('../../src/Games/OpenCity/CrowdModels', () => ({
   __esModule: true,
   default: ({onAsset}) => {

@@ -76,6 +76,7 @@ const HERO_MODEL: number = require('../../assets/game/open-city/scene/player-npc
 const CAR_MODEL = {uri: 'open-city/car.glb'};
 const CHECKPOINT_MODEL = {uri: 'open-city/checkpoint.glb'};
 const FLEET_MODEL = {uri: 'open-city/car_pack_fleet.glb'};
+const DISTANT_FLEET_MODEL: number = require('../../assets/game/open-city/scene/traffic_distance.glb');
 const BOOST_FLAME_MODEL = {uri: 'open-city/nitro_flame.glb'};
 const FLEET_EXHAUST = ownedCars;
 const FERRARI_EXHAUST = {exhausts: [-0.165, 0, 0.165], exhaustY: 0.33, length: 4.52};
@@ -107,7 +108,7 @@ const PERFORMANCE_RESOLUTION: DynamicResolutionOptions = {
   ...BALANCED_RESOLUTION, minScale: [0.85, 0.85],
 };
 let nextSceneId = 0;
-export const CITY_ASSET_COUNT = 22 + CROWD_MODEL_COUNT;
+export const CITY_ASSET_COUNT = 23 + CROWD_MODEL_COUNT;
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
 export type JobCommand = {serial: number; id: MissionId | null; attempt: number; checkpoint: number; remaining: number;
   resume?: boolean; harborStage?: HarborStage};
@@ -321,16 +322,21 @@ function createDrawState(world: World) {
     smoothFrames: 0,
     reduceDetail: false,
     peopleTick: 0,
+    crowdFrameTime: 1 / 60,
+    crowdLimit: VISIBLE_CROWD_LIMIT,
     peopleVisible: Array<boolean>(PEDESTRIAN_COUNT).fill(false),
     peopleSlots: Array<number>(CROWD_CAPACITY).fill(-2),
     crowdCandidates: Array<number>(CROWD_CAPACITY).fill(-1),
     crowdDistances: Array<number>(CROWD_CAPACITY).fill(Infinity),
     peopleUpdatedAt: Array<number>(PEDESTRIAN_COUNT).fill(0),
     peopleAnimated: Array<number>(CROWD_CAPACITY).fill(-1),
+    peopleAnimationTime: Array<number>(CROWD_CAPACITY).fill(0),
+    crowdAnimationCursor: 0,
     renderTick: -1,
     peopleRenderY: Array<number>(CROWD_CAPACITY).fill(0),
     peopleTransforms: Array.from({length: CROWD_CAPACITY}, () => ({index: -1, x: 0, z: 0, yaw: 0})),
     trafficVisible: Array<boolean>(TRAFFIC_ENTITY_COUNT).fill(true),
+    trafficLowDetail: Array<boolean>(TRAFFIC_ENTITY_COUNT).fill(false),
     trafficRenderX: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
     trafficRenderZ: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
     trafficRenderYaw: Array<number>(TRAFFIC_ENTITY_COUNT).fill(NaN),
@@ -461,6 +467,7 @@ function SceneContent(props: SceneProps) {
   const car = useModel(CAR_MODEL);
   const marker = useModel(CHECKPOINT_MODEL);
   const fleet = useModel(FLEET_MODEL);
+  const distantFleet = useModel(DISTANT_FLEET_MODEL);
   const boostFlame = useModel(BOOST_FLAME_MODEL, BOOST_FLAME_INSTANCES);
   const gun = useModel(GUN_MODEL);
   const trace = useModel(TRACE_MODEL);
@@ -562,6 +569,9 @@ function SceneContent(props: SceneProps) {
   }, [helicopterAsset, rotorAsset]);
   const helicopterEntity = helicopterParts?.personal;
   const fleetAsset = fleet.state === 'loaded' ? fleet.asset : undefined;
+  const distantFleetAsset = distantFleet.state === 'loaded' ? distantFleet.asset : undefined;
+  const distantTraffic = useMemo(() => distantFleetAsset &&
+    supercars.map(({id}) => distantFleetAsset.getFirstEntityByName(id)), [distantFleetAsset]);
   const flameAsset = boostFlame.state === 'loaded' ? boostFlame.asset : undefined;
   const flames = useMemo(() => flameAsset?.getAssetInstances().map(instance => instance.getRoot()), [flameAsset]);
   const fleetRigs = useMemo(() => {
@@ -602,7 +612,7 @@ function SceneContent(props: SceneProps) {
   }, [fleetRigs, helicopterParts, trafficBikeBodies, passengerJet, taildragger]);
   const assetsLoaded = [bikeAsset, cityAsset, expansionAsset, stuntAsset, signalAsset, carAsset, ...crowdAssets, heroAsset, markerEntity,
     fleetAsset, flameAsset, gunEntity, traceEntity, flashEntity, rippleEntity, ringEntity,
-    boatEntity, helicopterAsset, rotorAsset, districtAsset, skyAsset, passengerJet, taildragger].filter(Boolean).length;
+    boatEntity, helicopterAsset, rotorAsset, districtAsset, skyAsset, passengerJet, taildragger, distantFleetAsset].filter(Boolean).length;
   const {onAssetsLoaded} = props;
   useEffect(() => onAssetsLoaded(assetsLoaded), [assetsLoaded, onAssetsLoaded]);
   const characterSet = useMemo(() => {
@@ -661,7 +671,7 @@ function SceneContent(props: SceneProps) {
     clearSurface.value = true;
   }, [renderingEnabled, resetFrame, clearSurface]);
 
-  const canRender = !!(cityAsset && expansionAsset && stuntAsset && districtAsset && characterSet && vehicleEntities &&
+  const canRender = !!(cityAsset && expansionAsset && stuntAsset && districtAsset && characterSet && vehicleEntities && distantTraffic &&
     fleetRigs && flames && markerEntity && trafficEntities && trafficRiders && helicopterParts &&
     traceEntity && flashEntity && rippleEntity && gunEntity && ringEntity);
   useWorkletEffect(() => {
@@ -676,7 +686,7 @@ function SceneContent(props: SceneProps) {
   const renderFrame = useCallback(({timeSinceLastFrame}: FrameInfo) => {
     'worklet';
     if (!canRender || !characterSet || !vehicleEntities || !fleetRigs || !flames || !markerEntity ||
-      !trafficEntities || !trafficRiders || !helicopterParts || !traceEntity || !flashEntity ||
+      !trafficEntities || !distantTraffic || !trafficRiders || !helicopterParts || !traceEntity || !flashEntity ||
       !rippleEntity || !gunEntity || !ringEntity) {
       return false;
     }
@@ -1131,23 +1141,36 @@ function SceneContent(props: SceneProps) {
         transformManager.setEntityPosition(helicopterParts.mainRotor, [0, -120, 0], false);
         previous.mainRotorVisible = false;
       }
-      const trafficRange = insideMall ? 38 : lowerDetail ? 98 : 120;
-      const wheelRange = 30;
+      const underLoad = lowerDetail && previous.crowdLimit <= 22;
+      const roadTrafficRange = insideMall ? 38 : underLoad ? 72 : lowerDetail ? 98 : 120;
+      const wheelRange = underLoad ? 19 : 30;
       for (let index = 0; index < trafficEntities.length; index += 1) {
         const entity = trafficEntities[index];
+        const distantEntity = index < TRAFFIC_COUNT ? distantTraffic[index] : undefined;
         const movingCar = traffic[index];
         const rider = index >= FIRST_PUBLIC_BIKE_INDEX && index < FIRST_PUBLIC_PLANE_INDEX
           ? trafficRiders[index - FIRST_PUBLIC_BIKE_INDEX]?.actor.entity : undefined;
         if (movingCar.state === 'claimed') {
+          if (distantEntity && previous.trafficLowDetail[index]) {
+            transformManager.setEntityPosition(distantEntity, [0, -120, 0], false);
+            previous.trafficLowDetail[index] = false;
+          }
           if (rider && !Number.isNaN(previous.trafficRenderX[index])) transformManager.setEntityPosition(rider, [0, -120, 0], false);
           previous.trafficRenderX[index] = NaN;
           continue;
         }
         const range = Math.max(Math.abs(movingCar.x - focusX), Math.abs(movingCar.z - focusZ));
-        const nearby = range < trafficRange;
+        const aircraft = index === PUBLIC_HELICOPTER_INDEX || index >= FIRST_PUBLIC_PLANE_INDEX;
+        const trafficRange = aircraft && !insideMall ? 120 : roadTrafficRange;
+        const nearby = range < trafficRange && (!underLoad || aircraft || range < 45 ||
+          animationInView(movingCar.x, 0.8, movingCar.z, previous.cameraEye, previous.cameraTarget));
+        const wasLowDetail = previous.trafficLowDetail[index];
         if (nearby) {
+          // Separate entry and exit distances keep cars from flickering between models.
+          const useLowDetail = distantEntity != null && lowerDetail && range > (wasLowDetail ? 25 : 32);
+          const switchedDetail = useLowDetail !== wasLowDetail;
           const farTrafficFrame = Math.floor((animationTick + index) / 2) !== Math.floor((lastAnimationTick + index) / 2);
-          if (lowerDetail && range > 42 && !farTrafficFrame && previous.trafficVisible[index] &&
+          if (lowerDetail && !switchedDetail && range > 42 && !farTrafficFrame && previous.trafficVisible[index] &&
             Number.isFinite(previous.trafficRenderX[index])) continue;
           const advance = Math.min(movingCar.stopGap ?? Infinity, movingCar.speed * previous.trafficTime);
           const x = movingCar.x + Math.sin(movingCar.yaw) * advance;
@@ -1155,11 +1178,15 @@ function SceneContent(props: SceneProps) {
           const trainer = index === PUBLIC_HELICOPTER_INDEX;
           const height = movingCar.altitude ?? 0;
           const lean = rider && movingCar.state === 'moving' ? movingCar.lean ?? 0 : 0;
-          const changed = !previous.trafficVisible[index] || previous.trafficRenderX[index] !== x ||
+          const changed = switchedDetail || !previous.trafficVisible[index] || previous.trafficRenderX[index] !== x ||
             previous.trafficRenderZ[index] !== z || previous.trafficRenderYaw[index] !== movingCar.yaw ||
             (rider && previous.trafficRenderLean[index] !== lean) ||
             trainer && previous.trainerAltitude !== height;
           if (changed) {
+            if (switchedDetail && distantEntity) {
+              transformManager.setEntityPosition(useLowDetail ? entity : distantEntity, [0, -120, 0], false);
+              previous.trafficLowDetail[index] = useLowDetail;
+            }
             const ground = groundHeight(x, z);
             const floor = trainer || index >= FIRST_PUBLIC_PLANE_INDEX ? Math.max(0.18, ground) + height : ground;
             if (rider) {
@@ -1167,7 +1194,8 @@ function SceneContent(props: SceneProps) {
               setTiltedPose(transformManager, previous.position, rider, x, movingCar.state === 'moving' ? floor + 0.022 : -120,
                 z, movingCar.yaw, 0, lean);
               previous.trafficRenderLean[index] = lean;
-            } else setPose(transformManager, previous.position, entity, x, floor, z, movingCar.yaw);
+            } else setPose(transformManager, previous.position, useLowDetail && distantEntity ? distantEntity : entity,
+              x, floor, z, movingCar.yaw);
             previous.trafficRenderX[index] = x;
             previous.trafficRenderZ[index] = z;
             previous.trafficRenderYaw[index] = movingCar.yaw;
@@ -1176,8 +1204,9 @@ function SceneContent(props: SceneProps) {
               setPose(transformManager, previous.position, helicopterParts.trainerRotor, x, floor + 1.75, z + 0.11, movingCar.yaw);
             }
           }
-          if (index < TRAFFIC_COUNT && movingCar.speed > 0.3 && !insideMall &&
-            range < wheelRange && (range < 16 || farTrafficFrame)) {
+          if (!useLowDetail && index < TRAFFIC_COUNT && movingCar.speed > 0.3 && !insideMall &&
+            range < wheelRange && (!lowerDetail && range < 16 || farTrafficFrame) &&
+            animationInView(x, 0.8, z, previous.cameraEye, previous.cameraTarget)) {
             const angle = ((movingCar.distance + advance) / supercars[index].wheelRadius) % (Math.PI * 2);
             for (const wheel of fleetRigs.traffic[index].wheels) {
               transformManager.setEntityRotation(wheel.spin, angle, AXLE, false);
@@ -1185,6 +1214,8 @@ function SceneContent(props: SceneProps) {
           }
         } else if (previous.trafficVisible[index]) {
           transformManager.setEntityPosition(entity, [0, -12, 0], false);
+          if (distantEntity && wasLowDetail) transformManager.setEntityPosition(distantEntity, [0, -120, 0], false);
+          previous.trafficLowDetail[index] = false;
           if (rider) transformManager.setEntityPosition(rider, [0, -120, 0], false);
           if (index === PUBLIC_HELICOPTER_INDEX) transformManager.setEntityPosition(helicopterParts.trainerRotor, [0, -120, 0], false);
         }
@@ -1324,18 +1355,31 @@ function SceneContent(props: SceneProps) {
     previous.flashVisible = flashVisible;
     const peopleRate = 20;
     previous.peopleTime += dt;
-    const updatePeople = previous.firstFrame || previous.peopleTime >= 1 / peopleRate;
-    if (updatePeople) {
+    const peopleTickDue = previous.firstFrame || previous.peopleTime >= 1 / peopleRate;
+    if (peopleTickDue) {
       previous.peopleTime %= 1 / peopleRate;
-      previous.peopleTick = (previous.peopleTick + 1) % 8;
-      const peopleRange = lowerDetail ? 43 : 51;
+      previous.peopleTick += 1;
+    }
+    const staggerPeople = lowerDetail && animationTick !== lastAnimationTick;
+    if (peopleTickDue || staggerPeople) {
       let counterSlots = 2;
+      const onFoot = world.walking && !world.swimming && !indoors;
       const personalObstacle = world.altitude < 1 ? {x: world.carX, z: world.carZ, yaw: world.carYaw, length: world.roadLength} : null;
       for (let index = 0; index < people.length; index += 1) {
         const pose = people[index];
-        const distant = Math.abs(pose.x - focusX) > 62 || Math.abs(pose.z - focusZ) > 62;
-        if (distant && !previous.peopleVisible[index] && previous.peopleTick % backgroundStride !== index % backgroundStride) continue;
-        const onFoot = world.walking && !world.swimming && !indoors;
+        const range = Math.max(Math.abs(pose.x - focusX), Math.abs(pose.z - focusZ));
+        // Keep nearby pedestrians and the crossing responsive. Spread the
+        // outer crowd's movement and collision queries across simulation ticks.
+        const stride = range > 62 && !previous.peopleVisible[index] ? backgroundStride :
+          lowerDetail && range > 24 && index !== CROSSING_PEDESTRIAN ? 2 : 1;
+        const keepTogether = !lowerDetail || index === CROSSING_PEDESTRIAN || onFoot && range <= 14;
+        if (keepTogether) {
+          if (!peopleTickDue || previous.peopleTick % stride !== index % stride) continue;
+        } else {
+          const interval = 3 * stride;
+          if (!staggerPeople || Math.floor((animationTick - index) / interval) ===
+            Math.floor((lastAnimationTick - index) / interval)) continue;
+        }
         const mayCounter = onFoot && world.lift < 0.38 && counterSlots > 0;
         const elapsed = Math.min(0.5, previous.time - previous.peopleUpdatedAt[index]);
         previous.peopleUpdatedAt[index] = previous.time;
@@ -1351,19 +1395,31 @@ function SceneContent(props: SceneProps) {
           previous.streetSoundId += 1;
         }
       }
+    }
+    if (dt > 0) previous.crowdFrameTime += (dt - previous.crowdFrameTime) * Math.min(1, dt * 2);
+    if (peopleTickDue) {
       if (previous.peopleTick % 2 === 1) {
-        selectCrowd(people, focusX, focusZ, peopleRange, CROWD_COPIES, previous.peopleVisible,
+        const frameTime = previous.crowdFrameTime;
+        let limit = lowerDetail ? 27 : VISIBLE_CROWD_LIMIT;
+        if (lowerDetail && (frameTime > 1 / 43 || previous.crowdLimit <= 22 && frameTime > 1 / 50)) limit = 22;
+        if (lowerDetail && (frameTime > 1 / 29 || previous.crowdLimit === 17 && frameTime > 1 / 36)) limit = 17;
+        previous.crowdLimit = limit;
+        selectCrowd(people, focusX, focusZ, lowerDetail ? 43 : 51, CROWD_COPIES, previous.peopleVisible,
           previous.peopleSlots, previous.crowdCandidates, previous.crowdDistances, CROWD_MODEL_COUNT,
-          lowerDetail ? 27 : VISIBLE_CROWD_LIMIT);
+          limit, lowerDetail && limit <= 22 ? previous.cameraEye : undefined, previous.cameraTarget);
       }
-      transformManager.openLocalTransformTransaction();
+      let transformsChanged = false;
       try {
         for (let slot = 0; slot < characterSet.people.length; slot += 1) {
           const index = previous.peopleSlots[slot];
           const person = characterSet.people[slot];
           const transform = previous.peopleTransforms[slot];
           if (index < 0) {
-            if (index === -2) transformManager.setEntityPosition(person.entity, [0, -120, 0], false);
+            if (index === -2) {
+              if (!transformsChanged) transformManager.openLocalTransformTransaction();
+              transformsChanged = true;
+              transformManager.setEntityPosition(person.entity, [0, -120, 0], false);
+            }
             previous.peopleSlots[slot] = -1;
             transform.index = -1;
             continue;
@@ -1372,6 +1428,8 @@ function SceneContent(props: SceneProps) {
           const stable = pose.impact.time <= 0 && pose.health > 0 && pose.recoil <= 0;
           if (stable && transform.index === index && transform.x === pose.x && transform.z === pose.z &&
             transform.yaw === pose.yaw) continue;
+          if (!transformsChanged) transformManager.openLocalTransformTransaction();
+          transformsChanged = true;
           transform.index = stable ? index : -1;
           transform.x = pose.x;
           transform.z = pose.z;
@@ -1400,7 +1458,7 @@ function SceneContent(props: SceneProps) {
           else setPose(transformManager, previous.position, person.entity, pose.x, floor, pose.z, pose.yaw);
         }
       } finally {
-        transformManager.commitLocalTransformTransaction();
+        if (transformsChanged) transformManager.commitLocalTransformTransaction();
       }
     }
 
@@ -1501,8 +1559,13 @@ function SceneContent(props: SceneProps) {
       }
     }
 
-    // Spread 20 Hz crowd skinning across render frames. Combat and newly visible actors update immediately.
-    for (let slot = 0; slot < characterSet.people.length; slot += 1) {
+    // Reserve time for close interactions. Rotate the background budget so a
+    // pedestrian skipped on a slow frame can catch up on the next one.
+    const crowdSlots = characterSet.people.length;
+    const animationStart = previous.crowdAnimationCursor;
+    let animationBudget = lowerDetail ? previous.crowdLimit <= 17 ? 3 : 5 : Infinity;
+    for (let offset = 0; offset < crowdSlots; offset += 1) {
+      const slot = (animationStart + offset) % crowdSlots;
       const index = previous.peopleSlots[slot];
       if (index < 0) {
         previous.peopleAnimated[slot] = -1;
@@ -1516,11 +1579,19 @@ function SceneContent(props: SceneProps) {
       const dx = pose.x - focusX, dz = pose.z - focusZ;
       const distanceSquared = dx * dx + dz * dz;
       const fightingNearby = distanceSquared < 144 && (pose.defend > 0 || pose.windup > 0 || pose.recoil > 0);
-      const interval = distanceSquared > 28 ** 2 ? (lowerDetail ? 5 : 4) : 3;
-      const scheduled = Math.floor((animationTick - slot) / interval) !== Math.floor((lastAnimationTick - slot) / interval);
-      const needsAnimation = inView && (scheduled || fightingNearby || previous.peopleAnimated[slot] !== index);
+      const interval = lowerDetail && distanceSquared > 16 ** 2 ? 0.1 : distanceSquared > 28 ** 2 ? 1 / 15 : 0.05;
+      const immediate = fightingNearby || previous.peopleAnimated[slot] !== index;
       previous.peopleAnimated[slot] = inView ? index : -1;
-      if (!needsAnimation) continue;
+      if (!inView) continue;
+      if (!immediate) {
+        if (previous.time - previous.peopleAnimationTime[slot] < interval) continue;
+        if (distanceSquared > 6 ** 2) {
+          if (animationBudget <= 0) continue;
+          animationBudget -= 1;
+          previous.crowdAnimationCursor = (slot + 1) % crowdSlots;
+        }
+      }
+      previous.peopleAnimationTime[slot] = previous.time;
       const talking = !pose.moving && !pose.defend && !pose.recoil && pose.speaker && person.talk >= 0;
       const strike = pose.leftPunch ? person.jab : person.cross;
       const clip = talking ? person.talk : !pose.moving ? pose.defend > 0 && person.guard >= 0 ? person.guard : person.idle : pose.running ? person.run : person.walk;
@@ -1528,10 +1599,11 @@ function SceneContent(props: SceneProps) {
         animate(person, person.down, pose.impact.time > 0 ? Math.min(0.54, (1.25 - pose.impact.time) * 1.6) :
           Math.min(0.54, KNOCKDOWN_SECONDS - pose.down));
       } else if (pose.recoil > 0 && person.recoil >= 0) {
-        animate(person, person.recoil, Math.min(0.319, 0.32 - pose.recoil + previous.peopleTime));
+        animate(person, person.recoil, Math.min(0.319, 0.32 - pose.recoil + previous.time - previous.peopleUpdatedAt[index]));
       } else if (pose.windup > 0 && (strike >= 0 || person.punch >= 0)) {
         animate(person, strike >= 0 ? strike : person.punch,
-          Math.min(0.999, 1 - Math.max(0, pose.windup - previous.peopleTime) / COUNTER_LENGTH) * (strike >= 0 ? COUNTER_LENGTH : person.punchDuration));
+          Math.min(0.999, 1 - Math.max(0, pose.windup - (previous.time - previous.peopleUpdatedAt[index])) / COUNTER_LENGTH) *
+          (strike >= 0 ? COUNTER_LENGTH : person.punchDuration));
       } else animate(person, clip, pose.health <= 0 ? 0.3 : previous.time * (pose.running ? 0.95 : pose.moving ? 0.78 : 1) + 0.27 * index, pose.moving && pose.defend > 0 ? person.guardUpper : -1);
     }
 
@@ -1605,7 +1677,7 @@ function SceneContent(props: SceneProps) {
         upperFloor,
       });
     }
-  }, [bikeParts, canRender, escalatorBelts, signalLamps, skyAsset, skyDay, skyNight, skyDome, renderableManager, renderer, choreographer, lightManager, sun, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, trafficRiders, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
+  }, [bikeParts, canRender, distantTraffic, escalatorBelts, signalLamps, skyAsset, skyDay, skyNight, skyDome, renderableManager, renderer, choreographer, lightManager, sun, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, trafficRiders, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
     props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, performanceMode, resetFrame, clearSurface,
     jobCommand, vehicleCommand, availableJobs, interaction, stick, orbit, pitch, autoRun, throttle, brake, steerLeft, steerRight,
     climb, nitroRequest, descend, trigger, engineLevel, transformManager, publish]);
@@ -1627,7 +1699,7 @@ export default function CityScene(props: SceneProps) {
   return (
     <FilamentScene backend={affectedDevice ? 'vulkan' : undefined} shadowing={false} postProcessing
       screenSpaceRefraction={false} dynamicResolutionOptions={performanceMode ? PERFORMANCE_RESOLUTION : BALANCED_RESOLUTION}
-      antiAliasing={performanceMode ? 'none' : 'FXAA'}>
+      antiAliasing={props.performanceMode ? 'none' : 'FXAA'}>
       <SceneContent {...props} performanceMode={performanceMode} />
     </FilamentScene>
   );

@@ -80,6 +80,20 @@ function select(people, state, x = 0, range = 100, perModel = 2) {
   selectCrowd(people, x, 0, range, perModel, state.visible, state.slots, state.candidates, state.distances);
 }
 
+test('keeps nearby pedestrians and restores distant pedestrians when the camera turns', () => {
+  const people = [-5, -25, 25].map(x => ({x, z: 0}));
+  const state = crowdState(people.length);
+  const selectFrom = target => selectCrowd(people, 0, 0, 43, 2, state.visible, state.slots,
+    state.candidates, state.distances, 2, 4, [0, 2, 0], target);
+
+  selectFrom([5, 2, 0]);
+  expect(state.visible).toEqual([true, false, true]);
+  selectFrom([-5, 2, 0]);
+  expect(state.visible).toEqual([true, true, false]);
+  selectFrom([0, -5, 0]);
+  expect(state.visible).toEqual([true, true, true]);
+});
+
 test('selects the nearest people within each model budget and retains their slots', () => {
   const people = [40, 35, 5, 7, 3, 4, 130, 140].map(x => ({x, z: 0}));
   const state = crowdState(people.length);

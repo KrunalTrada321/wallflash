@@ -62,9 +62,16 @@ export function selectCrowd(
   distances: number[],
   modelCount = 2,
   visibleLimit = perModel * modelCount,
+  eye?: readonly number[],
+  target?: readonly number[],
 ) {
   'worklet';
   // Keep nearest candidates for each design, then select the nearest visible crowd.
+  const forwardX = eye && target ? target[0] - eye[0] : 0;
+  const forwardZ = eye && target ? target[2] - eye[2] : 0;
+  const horizontal = Math.hypot(forwardX, forwardZ);
+  const rearMargin = 4 * horizontal;
+  const groundView = eye && target && Math.abs(target[1] - eye[1]) < horizontal;
   for (let slot = 0; slot < slots.length; slot += 1) {
     candidates[slot] = -1;
     distances[slot] = Infinity;
@@ -74,6 +81,10 @@ export function selectCrowd(
     const dx = people[index].x - x, dz = people[index].z - z;
     const distance = dx * dx + dz * dz;
     if (distance >= rangeSquared) continue;
+    // Keep the immediate surroundings populated when the camera turns. Skip
+    // distant characters fully behind the view using a conservative margin.
+    if (groundView && eye && distance > 18 ** 2 &&
+      (people[index].x - eye[0]) * forwardX + (people[index].z - eye[2]) * forwardZ < -rearMargin) continue;
     const score = distance - (visible[index] ? 32 : 0);
     const model = index % modelCount;
     let rank = perModel - 1;

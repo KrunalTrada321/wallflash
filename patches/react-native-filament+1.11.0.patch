@@ -184,3 +184,27 @@ diff --git a/node_modules/react-native-filament/src/react/FilamentView.tsx b/nod
 
              if (renderer.beginFrame(swapChain, frameInfo.timestamp)) {
                renderer.render(view)
+diff --git a/node_modules/react-native-filament/src/hooks/useSyncSharedValue.ts b/node_modules/react-native-filament/src/hooks/useSyncSharedValue.ts
+--- a/node_modules/react-native-filament/src/hooks/useSyncSharedValue.ts
++++ b/node_modules/react-native-filament/src/hooks/useSyncSharedValue.ts
+@@ -1,7 +1,7 @@
+ import { type SharedValue as ReanimatedSharedValue } from 'react-native-reanimated'
+ import { useSharedValue, type ISharedValue as WorkletsCoreSharedValue } from 'react-native-worklets-core'
+ import { useFilamentContext } from './useFilamentContext'
+-import { useEffect } from 'react'
++import { useEffect, useState } from 'react'
+ import { ReanimatedProxy } from '../dependencies/ReanimatedProxy'
+
+ /**
+@@ -20,7 +20,10 @@
+  * ```
+  */
+ export function useSyncSharedValue<T>(reanimatedSharedValue: ReanimatedSharedValue<T>): WorkletsCoreSharedValue<T> {
+-  const workletsCoreSharedValue = useSharedValue(reanimatedSharedValue.value)
++  // Read the initial value once. The existing listener handles subsequent
++  // updates without synchronously reading the UI runtime during HUD renders.
++  const [initialValue] = useState(() => reanimatedSharedValue.value)
++  const workletsCoreSharedValue = useSharedValue(initialValue)
+   const { workletContext } = useFilamentContext()
+
+   // Attach a listener to the reanimated value that runs on the UI thread and updates the worklets core shared value

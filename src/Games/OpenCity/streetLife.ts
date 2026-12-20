@@ -166,11 +166,11 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
   const move = Math.min(1, dt * speed / length);
   const nextX = person.x + xDelta * move;
   const nextZ = person.z + zDelta * move;
-  if (freeSpace(nextX, person.z, 0.3) && pointClearOfVehicles(nextX, person.z, person.x, person.z, traffic, personal)) {
+  if (nextX !== person.x && freeSpace(nextX, person.z, 0.3) && pointClearOfVehicles(nextX, person.z, person.x, person.z, traffic, personal)) {
     person.moving = person.x !== nextX;
     person.x = nextX;
   }
-  if (freeSpace(person.x, nextZ, 0.3) && pointClearOfVehicles(person.x, nextZ, person.x, person.z, traffic, personal)) {
+  if (nextZ !== person.z && freeSpace(person.x, nextZ, 0.3) && pointClearOfVehicles(person.x, nextZ, person.x, person.z, traffic, personal)) {
     person.moving = person.moving || person.z !== nextZ;
     person.z = nextZ;
   }
@@ -276,6 +276,7 @@ const routes = [
   });
   return {lengths, startsX, startsZ, distance, stops};
 });
+const trafficRoutesJson = JSON.stringify(routes);
 
 export function signalGreenAxis(time: number, group: number) {
   'worklet';
@@ -377,6 +378,8 @@ type Traffic = ReturnType<typeof createTraffic>;
 export function updateTraffic(traffic: Traffic, dt: number, playerX: number, playerZ: number, parkedX: number, parkedZ: number,
   walking: boolean, crossing?: {x: number; z: number}, people: readonly Person[] = [], time = 0) {
   'worklet';
+  const runtime = globalThis as typeof globalThis & {openCityTrafficRoutes?: typeof routes};
+  const localRoutes = runtime.openCityTrafficRoutes ??= JSON.parse(trafficRoutesJson) as typeof routes;
   for (let index = 0; index < traffic.length; index += 1) {
     const car = traffic[index];
     if (index === PUBLIC_HELICOPTER_INDEX && car.state === 'parked' && (car.altitude ?? 0) > 0) {
@@ -404,7 +407,7 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
       }
     }
     if (car.state === 'claimed' || car.route < 0) continue;
-    const route = routes[car.route];
+    const route = localRoutes[car.route];
     if (car.state === 'parked') {
       const pose = trafficPose(route, car.distance);
       if (Math.hypot(car.x - playerX, car.z - playerZ) > 105 && Math.hypot(pose.x - playerX, pose.z - playerZ) > 105) {

@@ -36,15 +36,23 @@ for (const building of city.buildings) {
   }
 }
 
+const collisionGridJson = JSON.stringify(collisionGrid);
+
 function nearbyBuildings(x: number, z: number) {
   'worklet';
-  return collisionGrid[Math.floor(x / COLLISION_CELL)]?.[Math.floor(z / COLLISION_CELL)] ?? noBuildings;
+  // Keep hot collision lookups on plain objects in the calling JS runtime.
+  const runtime = globalThis as typeof globalThis & {openCityCollisionGrid?: typeof collisionGrid};
+  const grid = runtime.openCityCollisionGrid ??= JSON.parse(collisionGridJson) as typeof collisionGrid;
+  return grid[Math.floor(x / COLLISION_CELL)]?.[Math.floor(z / COLLISION_CELL)] ?? noBuildings;
 }
 
 export type MissionStatus = 'ready' | 'running' | 'delivered' | 'expired';
 export type HarborStage = 'pickup' | 'drive' | 'handoff' | 'complete';
 export type HarborAction = 'pickup' | 'handoff' | 'none';
 const harbor = city.harbor;
+const {east: cityEast, north: cityNorth, south: citySouth} = city.bounds;
+const {westLimit, eastLimit} = expansion;
+const {west: northGroundWest, east: northGroundEast, north: northGroundNorth, south: northGroundSouth} = expansion.northGround;
 
 type PersonalVehicle = Parking & {vehicle: VehicleId; altitude?: number};
 const roadPickups: Parking[] = [
@@ -191,21 +199,19 @@ export function interactHarbor(world: World) {
 
 export function northEdge(x: number, radius = 0) {
   'worklet';
-  const ground = expansion.northGround;
-  return x - radius >= ground.west && x + radius <= ground.east ? ground.north : city.bounds.north;
+  return x - radius >= northGroundWest && x + radius <= northGroundEast ? northGroundNorth : cityNorth;
 }
 
 export function freeSpace(x: number, z: number, radius: number, allowWater = false) {
   'worklet';
-  const {east, south} = city.bounds;
-  if (x - radius < expansion.westLimit + 1 || x + radius > expansion.eastLimit
-    || z - radius < northEdge(x, radius) + 1 || z + radius > south - 1) {
+  if (x - radius < westLimit + 1 || x + radius > eastLimit
+    || z - radius < northEdge(x, radius) + 1 || z + radius > citySouth - 1) {
     return false;
   }
   if (districtMallWall(x, z)) return false;
-  if (!allowWater && x + radius > east &&
+  if (!allowWater && x + radius > cityEast &&
     (!isIsland(x + radius, z - radius) || !isIsland(x + radius, z + radius) ||
-      x - radius > east && (!isIsland(x - radius, z - radius) || !isIsland(x - radius, z + radius)))) return false;
+      x - radius > cityEast && (!isIsland(x - radius, z - radius) || !isIsland(x - radius, z + radius)))) return false;
   const buildings = nearbyBuildings(x, z);
   for (const building of buildings) {
     if (
@@ -230,8 +236,8 @@ export function freeSpace(x: number, z: number, radius: number, allowWater = fal
 function baseGroundHeight(x: number, z: number) {
   'worklet';
   if (isIsland(x, z)) return 0.18;
-  if (x > city.bounds.east) return city.water.surface - 1.0;
-  if (z < expansion.northGround.south) return 0;
+  if (x > cityEast) return city.water.surface - 1.0;
+  if (z < northGroundSouth) return 0;
   if (isInsideGalleria(x, z)) return 0.18 + galleriaHeight(x, z);
   const column = (x - highlands.west) / highlands.step;
   const row = (z - highlands.north) / highlands.step;

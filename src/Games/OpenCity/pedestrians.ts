@@ -35,6 +35,7 @@ const CHAT_START = DISTRICT_PEDESTRIANS + LANDMARK_PEDESTRIANS;
 const CHILDREN = [{x: 45.1, z: -44.93}, {x: 47.5, z: -44.95}, {x: 49.6, z: -44.92}];
 const CHILD_START = CHAT_START + TALK_SPOTS.reduce((count, spot) => count + spot.count, 0);
 const PLAY_START = CHILD_START + CHILDREN.length;
+const pedestrianRoutesJson = JSON.stringify({districtRoutes, talkSpots: TALK_SPOTS});
 export const CROSSING_PEDESTRIAN = DISTRICT_PEDESTRIANS + 2;
 export const PEDESTRIAN_COUNT = PLAY_START + 8;
 
@@ -55,10 +56,14 @@ export function pedestrianPose(index: number, time: number): PedestrianPose {
     const cabinet = CHILDREN[index - CHILD_START];
     return {x: cabinet.x, z: cabinet.z, yaw: Math.PI, running: false, child: true, speaker: true};
   }
+  const runtime = globalThis as typeof globalThis & {
+    openCityPedestrianRoutes?: {districtRoutes: typeof districtRoutes; talkSpots: typeof TALK_SPOTS};
+  };
+  const data = runtime.openCityPedestrianRoutes ??= JSON.parse(pedestrianRoutesJson);
   if (index >= CHAT_START) {
     let member = index - CHAT_START;
-    for (let group = 0; group < TALK_SPOTS.length; group += 1) {
-      const spot = TALK_SPOTS[group];
+    for (let group = 0; group < data.talkSpots.length; group += 1) {
+      const spot = data.talkSpots[group];
       if (member < spot.count) {
         const angle = group * 0.73 + member * Math.PI * 2 / spot.count;
         return {x: spot.x + Math.sin(angle) * 1.08, z: spot.z + Math.cos(angle) * 1.08,
@@ -76,7 +81,7 @@ export function pedestrianPose(index: number, time: number): PedestrianPose {
     return {x: -31, z: 48.6 + crossing * 13.5, yaw: phase < 14 ? 0 : Math.PI, running: false};
   }
   if (landmark === 3) return {x: -42.56, z: 64.3, yaw: Math.PI, running: false};
-  const {district, lane, count} = districtRoutes[index];
+  const {district, lane, count} = data.districtRoutes[index];
   const running = lane === 1 && (district.name === 'Harbor Park' || district.name === 'South Gardens' ||
     district.name === 'Skyline Plaza') || lane === 4 && index % 3 === 1;
   const inset = 1.2 + lane * 0.55;

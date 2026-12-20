@@ -1,9 +1,13 @@
 import stunts from './stunts.json';
 
+const stuntsJson = JSON.stringify(stunts);
+
 export function stuntHeight(x: number, z: number) {
   'worklet';
+  const runtime = globalThis as typeof globalThis & {openCityStunts?: typeof stunts};
+  const localStunts = runtime.openCityStunts ??= JSON.parse(stuntsJson) as typeof stunts;
   let height = 0;
-  for (const stunt of stunts) {
+  for (const stunt of localStunts) {
     const dx = x - stunt.x, dz = z - stunt.z;
     // Broad phase avoids trigonometry across the rest of the city.
     if (Math.abs(dx) > stunt.length + stunt.width || Math.abs(dz) > stunt.length + stunt.width) continue;

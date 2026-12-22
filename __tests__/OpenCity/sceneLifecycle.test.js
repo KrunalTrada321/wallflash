@@ -53,7 +53,7 @@ jest.mock('react-native-filament', () => {
   return {
     FilamentScene: ({children, antiAliasing, dynamicResolutionOptions}) =>
       ReactModule.createElement('NativeScene', {antiAliasing, dynamicResolutionOptions}, children),
-    FilamentView: () => ReactModule.createElement('NativeSurface'),
+    FilamentView: ({renderCallback}) => ReactModule.createElement('NativeSurface', {renderCallback}),
     Skybox: ({colorInHex}) => ReactModule.createElement('NativeSkybox', {colorInHex}),
     EnvironmentalLight: ({intensity}) => {
       ReactModule.useEffect(() => {mockEnvironmentMounted();}, []);
@@ -139,6 +139,72 @@ jest.mock('react-native-worklets-core', () => {
     useSharedValue: value => ReactModule.useRef({value}).current,
     useRunOnJS: callback => callback,
   };
+});
+
+test('a car call stays queued under the wallet and dispatches once on resume', () => {
+  const noop = () => {};
+  const instance = {
+    getRoot: () => ({id: 1}),
+    getEntities: () => [],
+    createAnimator: () => ({
+      getAnimationCount: () => 0, getAnimationDuration: () => 1,
+      applyAnimation: noop, updateBoneMatrices: noop,
+    }),
+  };
+  mockSceneAsset = {
+    getFirstEntityByName: () => ({id: 1}),
+    getAssetInstances: () => [instance, instance, instance, instance],
+  };
+  mockContext = {
+    camera: {setLensProjection: noop, lookAt: noop},
+    view: {getAspectRatio: () => 2},
+    renderer: {setClearContent: noop},
+    lightManager: {setIntensity: noop, setColor: noop},
+    choreographer: {stop: jest.fn()},
+    transformManager: {
+      getTransform: () => ({translation: [0, 0, 0]}),
+      setEntityPosition: noop, setEntityRotation: noop, setEntityScale: noop,
+      openLocalTransformTransaction: noop, commitLocalTransformTransaction: noop,
+    },
+  };
+  const paused = {value: false};
+  const vehicleCommand = {value: ''};
+  const onHud = jest.fn();
+  const idle = {value: 0};
+  let tree;
+  act(() => { tree = renderer.create(<CityScene initialPickup={null} initialLocation={null}
+    resumeHarborStage="pickup" renderingEnabled onAssetsLoaded={noop} onHud={onHud}
+    paused={paused} vehicleCommand={vehicleCommand} interaction={idle} harborInteraction={idle}
+    jobCommand={{value: {serial: 0}}} availableJobs={{value: []}} engineLevel={idle}
+    streetAction={{value: {id: 0}}} equippedWeapon={{value: 'fists'}} joystick={{value: {x: 0, y: 0}}}
+    orbit={idle} pitch={idle} autoRun={idle} throttle={idle} brake={idle} steerLeft={idle} steerRight={idle}
+    climb={idle} nitroRequest={idle} descend={idle} trigger={{value: {id: 0, held: false}}} />); });
+  const initialize = mockWorkletEffect.mock.calls.find(([effect]) => effect.__closure.initialState)[0];
+  const cleanup = initialize();
+  try {
+    const {renderCallback} = tree.root.findByType('NativeSurface').props;
+    const frame = {timeSinceLastFrame: 1 / 60};
+    renderCallback(frame);
+    onHud.mockClear();
+
+    paused.value = true;
+    vehicleCommand.value = JSON.stringify({serial: 1, vehicle: 'touring', pad: -1});
+    expect(renderCallback(frame)).toBe(false);
+    expect(mockContext.choreographer.stop).not.toHaveBeenCalled();
+    expect(onHud).not.toHaveBeenCalled();
+
+    paused.value = false;
+    renderCallback(frame);
+    expect(onHud).toHaveBeenLastCalledWith(expect.objectContaining({
+      vehicle: 'touring', walking: true, dispatchSerial: 1, dispatchSucceeded: true,
+    }));
+    onHud.mockClear();
+    renderCallback(frame);
+    expect(onHud).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    act(() => { tree.unmount(); });
+  }
 });
 
 test('waits for city models before opening the surface and keeps them mounted in background', () => {

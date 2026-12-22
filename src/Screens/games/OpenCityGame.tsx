@@ -1,4 +1,6 @@
 import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useStore} from 'zustand';
+import {useShallow} from 'zustand/react/shallow';
 import {
   AppState,
   BackHandler,
@@ -47,10 +49,9 @@ import {
   readLocation,
   saveLocation,
   recordHarborProgress,
-  saveProgress,
-  watchProgress,
   type Progress,
 } from '../../Games/OpenCity/progress';
+import {createProgressStore, selectDisplayedProgress} from '../../Games/OpenCity/progressStore';
 import {WEAPONS, weaponInfo, type StreetAction, type Weapon} from '../../Games/OpenCity/streetLife';
 import {defaultGraphics} from '../../Games/OpenCity/runtime';
 import {MAX_ENGINE_LEVEL} from '../../Games/OpenCity/simulation';
@@ -165,7 +166,9 @@ export default function OpenCityGame() {
   const navigation = useNavigation();
   const focused = useIsFocused();
   const [loaded] = useState(loadProgress);
-  const [progress, setProgress] = useState(loaded.progress);
+  const [progressStore] = useState(() => createProgressStore(loaded.progress));
+  const progress = useStore(progressStore, useShallow(selectDisplayedProgress));
+  const getProgress = progressStore.getState;
   const [saveError, setSaveError] = useState(!loaded.readable);
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [hud, setHud] = useState<GameHud | null>(null);
@@ -185,7 +188,6 @@ export default function OpenCityGame() {
   const [notice, setNotice] = useState('');
   const [pendingAd, setPendingAd] = useState<{day: string; id: string} | null>(null);
   const cueId = useRef(0);
-  const progressRef = useRef(loaded.progress);
   const lastHud = useRef<GameHud | null>(null);
   const introDoneRef = useRef(false);
   const lastLocationSave = useRef(0);
@@ -204,7 +206,7 @@ export default function OpenCityGame() {
   const jobCommand = useSharedValue<JobCommand>(loaded.progress.activeJob
     ? {...loaded.progress.activeJob, serial: 1, resume: true}
     : {serial: 0, id: null, attempt: 0, checkpoint: 0, remaining: 0});
-  const vehicleCommand = useSharedValue<VehicleCommand>({serial: 0, vehicle: 'ferrari', pad: -1});
+  const vehicleCommand = useSharedValue('');
   const availableJobs = useSharedValue<MissionId[]>(MISSION_IDS.filter(id => missionUnlocked(id, loaded.progress.completed)));
   const engineLevel = useSharedValue(loaded.progress.engineLevel);
   const streetAction = useSharedValue<StreetAction>({id: 0, kind: 'jump', weapon: 'fists'});
@@ -249,12 +251,9 @@ export default function OpenCityGame() {
 
   useEffect(() => {
     if (!loaded.readable) return;
-    const subscription = watchProgress(next => {
-      progressRef.current = next;
-      setProgress(next);
-    }, loaded.progress.graphics);
+    const subscription = progressStore.watch();
     return () => subscription.remove();
-  }, [loaded]);
+  }, [loaded.readable, progressStore]);
 
   const clearControls = useCallback(() => {
     joystick.value = {x: 0, y: 0};
@@ -272,7 +271,7 @@ export default function OpenCityGame() {
   const persistLocation = useCallback((snapshot: GameHud | null) => {
     if (!loaded.readable || !snapshot) return;
     if (isPlane(snapshot.vehicle) && !snapshot.walking) return;
-    const drivingOwned = !snapshot.walking && snapshot.personalVehicle && progressRef.current.owned.includes(snapshot.vehicle);
+    const drivingOwned = !snapshot.walking && snapshot.personalVehicle && getProgress().owned.includes(snapshot.vehicle);
     // Mission loaners can be restored while their mission is active.
     const drivingLoaner = !snapshot.walking && snapshot.mission === 'running' &&
       snapshot.missionId !== null && CAMPAIGN[snapshot.missionId].loaner === snapshot.vehicle;
@@ -282,7 +281,7 @@ export default function OpenCityGame() {
         altitude: snapshot.walking || drivingOwned || drivingLoaner ? snapshot.altitude : 0});
       lastLocationSave.current = Date.now();
     } catch { setSaveError(true); }
-  }, [loaded.readable]);
+  }, [getProgress, loaded.readable]);
   const stopAutoRun = useCallback(() => setRunning(false), []);
 
   const showOverlay = useCallback((next: Overlay) => {
@@ -365,21 +364,19 @@ export default function OpenCityGame() {
       return false;
     }
     try {
-      saveProgress(next);
-      progressRef.current = next;
-      setProgress(next);
+      progressStore.save(next);
       setSaveError(false);
       return true;
     } catch {
       setSaveError(true);
       return false;
     }
-  }, [loaded.readable]);
+  }, [loaded.readable, progressStore]);
 
   const grantAd = useCallback((day: string, id: string) => {
     try {
       // A reward callback can arrive after leaving the wallet or reopening the game.
-      const current = readProgress(progressRef.current.graphics);
+      const current = readProgress(getProgress().graphics);
       const next = creditRewardedAd(current, day, id);
       if (next === current) {
         setPendingAd(null);
@@ -394,11 +391,11 @@ export default function OpenCityGame() {
       setSaveError(true);
     }
     setPendingAd({day, id});
-  }, [commit]);
+  }, [commit, getProgress]);
   const recordArcade = useCallback((score: number) => {
-    const current = progressRef.current;
+    const current = getProgress();
     if (score > current.arcadeBest) commit({...current, arcadeBest: score});
-  }, [commit]);
+  }, [commit, getProgress]);
   const adsUsed = progress.adDay === rewardDay() ? progress.adCount : 0;
   const ad = useCoinReward(overlay === 'wallet' && adsUsed < AD_DAILY_LIMIT && !pendingAd, grantAd);
 
@@ -449,7 +446,7 @@ export default function OpenCityGame() {
     if (next.dispatchSerial && next.dispatchSerial === vehicleSerial.current && next.dispatchSerial !== previous?.dispatchSerial) {
       if (next.dispatchSucceeded) {
         const pickup = {vehicle: next.vehicle, x: next.carX, z: next.carZ, yaw: next.carYaw};
-        commit({...progressRef.current, pickup});
+        commit({...getProgress(), pickup});
         const atWater = VEHICLES[next.vehicle].mode === 'boat';
         setWaypoint({...pickup, x: atWater ? (pickup.x < 100 ? 83 : 114) : pickup.x,
           id: 'delivery-vehicle', name: VEHICLES[next.vehicle].name + (atWater ? ' boarding' : ''), icon: 'car-outline'});
@@ -458,7 +455,7 @@ export default function OpenCityGame() {
     }
     if (!next.walking && previous?.walking) setWaypoint(current => current?.id === 'delivery-vehicle' ? null : current);
     if (next.swimming && !previous?.swimming) clearControls();
-    const latest = progressRef.current;
+    const latest = getProgress();
     let updated = latest;
     const activeJob = latest.activeJob;
     const checkpointChanged = next.checkpoint !== previous?.checkpoint;
@@ -493,7 +490,7 @@ export default function OpenCityGame() {
       if (completed) emitCue('result');
       showOverlay('result');
     } else if (updated !== latest) commit(updated);
-  }, [commit, showOverlay, emitCue, clearControls, persistLocation]);
+  }, [commit, getProgress, showOverlay, emitCue, clearControls, persistLocation]);
 
   function recenterCamera() {
     orbit.value = 0;
@@ -518,7 +515,7 @@ export default function OpenCityGame() {
   }
 
   function beginJob(id: MissionId, checkpoint?: number) {
-    const latest = progressRef.current;
+    const latest = getProgress();
     if (!missionUnlocked(id, latest.completed) || (checkpoint === undefined && lastHud.current?.nearbyMission !== id)) return;
     const attempt = Math.max(Date.now(), handledAttempt.current + 1, latest.lastSuccessfulAttempt + 1);
     const activeJob = {id, attempt, checkpoint: checkpoint ?? 0, remaining: CAMPAIGN[id].seconds};
@@ -532,7 +529,7 @@ export default function OpenCityGame() {
   }
 
   function leaveJob(nextOverlay: Overlay = null) {
-    const latest = progressRef.current;
+    const latest = getProgress();
     const harborStage = latest.activeJob?.id === 'handoff'
       ? latest.completed.includes('handoff') ? 'complete' : 'pickup'
       : latest.harborStage;
@@ -552,27 +549,29 @@ export default function OpenCityGame() {
   }
 
   function retrySave() {
-    if (result?.completed && commit(finishJob(progressRef.current, result.id, result.attempt, result.time))) {
+    if (result?.completed && commit(finishJob(getProgress(), result.id, result.attempt, result.time))) {
       setResult({...result, paid: true});
     }
   }
 
   function callVehicle(id: VehicleId) {
     const current = lastHud.current;
-    if (!progressRef.current.owned.includes(id) || current?.walking !== true || current.swimming ||
-      current.mission === 'running' || progressRef.current.activeJob) return;
-    vehicleCommand.value = {serial: ++vehicleSerial.current, vehicle: id, pad: -1};
+    const latest = getProgress();
+    if (overlayRef.current !== 'wallet' || !latest.owned.includes(id) || current?.walking !== true || current.swimming ||
+      current.mission === 'running' || latest.activeJob) return;
+    // Send the serial and vehicle together so the render worklet reads a single snapshot.
+    vehicleCommand.value = JSON.stringify({serial: ++vehicleSerial.current, vehicle: id, pad: -1} satisfies VehicleCommand);
     showOverlay(null);
   }
 
   function buyVehicle(id: VehicleId) {
-    const latest = progressRef.current;
+    const latest = getProgress();
     const next = purchaseVehicle(latest, id);
     if (next !== latest && commit(next)) setNotice(VEHICLES[id].name + ' purchased');
   }
 
   function buyOrWearOutfit(id: OutfitId) {
-    const latest = progressRef.current;
+    const latest = getProgress();
     if (latest.ownedOutfits.includes(id)) {
       const next = equipOutfit(latest, id);
       if (next !== latest && commit(next)) {
@@ -586,7 +585,7 @@ export default function OpenCityGame() {
   }
 
   function upgradeEngine() {
-    const current = progressRef.current;
+    const current = getProgress();
     const next = buyEngineUpgrade(current);
     if (next !== current && commit(next)) setNotice('Engine upgraded to level ' + next.engineLevel);
   }
@@ -611,7 +610,7 @@ export default function OpenCityGame() {
   const currentMission = hud?.missionId ? CAMPAIGN[hud.missionId] : null;
   const currentVehicle = VEHICLES[hud?.vehicle ?? 'ferrari'];
   const briefingMission = briefing && CAMPAIGN[briefing];
-  const canCall = hud?.walking === true && !hud.swimming && !isDelivering && !progress.activeJob;
+  const canCall = hud?.walking === true && !hud.swimming && !isDelivering && !progress.hasActiveJob;
   const showHud = hud && introDone && !overlay;
   const coinBalance = progress.cash.toLocaleString();
   const engineMaxed = progress.engineLevel >= MAX_ENGINE_LEVEL;
@@ -953,9 +952,9 @@ export default function OpenCityGame() {
                   <Action icon="flag-outline" title="Mission map" onPress={() => showOverlay('map')} secondary />
                   <Action icon="wallet-outline" title={coinBalance + ' coins'} onPress={() => openWallet('pause')} secondary />
                   <Action icon={progress.muted ? 'volume-mute' : 'volume-high'} title={progress.muted ? 'Sound off' : 'Sound on'}
-                    onPress={() => commit({...progressRef.current, muted: !progress.muted})} secondary />
+                    onPress={() => commit({...getProgress(), muted: !progress.muted})} secondary />
                   <Action icon="speedometer-outline" title={progress.graphics === 'performance' ? 'Performance' : 'Balanced'}
-                    onPress={() => commit({...progressRef.current,
+                    onPress={() => commit({...getProgress(),
                       graphics: progress.graphics === 'performance' ? 'balanced' : 'performance'})} secondary />
                   {isDelivering && <Action icon="close-circle-outline" title="Abandon mission" onPress={() => leaveJob('pause')} secondary />}
                   <Action icon="exit-outline" title="Back to Games" onPress={() => navigation.goBack()} secondary />

@@ -180,7 +180,7 @@ type SceneProps = {
   paused: ISharedValue<boolean>;
   interaction: ISharedValue<number>;
   jobCommand: ISharedValue<JobCommand>;
-  vehicleCommand: ISharedValue<VehicleCommand>;
+  vehicleCommand: ISharedValue<string>;
   availableJobs: ISharedValue<MissionId[]>;
   initialPickup: OwnedPickup | null;
   initialLocation: SavedLocation | null;
@@ -294,6 +294,7 @@ function createDrawState(world: World) {
     ring: '',
     serial: 0,
     dispatchSerial: 0,
+    lastVehicleCommand: '',
     dispatchSucceeded: false,
     nearbyMission: null as MissionId | null,
     scanIn: 0,
@@ -426,7 +427,7 @@ function sceneStates() {
 
 function SceneContent(props: SceneProps) {
   const [sceneId] = useState(() => nextSceneId++);
-  const {engine, camera, view, scene, renderer, choreographer, workletContext, transformManager,
+  const {engine, camera, view, scene, renderer, transformManager,
     renderableManager, nameComponentManager, lightManager} = useFilamentContext();
   const sun = useLightEntity(lightManager, {
     type: 'directional', intensity: CITY_LIGHTS[0].intensity, direction: [-0.62, -0.62, -0.48],
@@ -674,15 +675,6 @@ function SceneContent(props: SceneProps) {
   const canRender = !!(cityAsset && expansionAsset && stuntAsset && districtAsset && characterSet && vehicleEntities && distantTraffic &&
     fleetRigs && flames && markerEntity && trafficEntities && trafficRiders && helicopterParts &&
     traceEntity && flashEntity && rippleEntity && gunEntity && ringEntity);
-  useWorkletEffect(() => {
-    'worklet';
-    if (!renderingEnabled || !canRender) return;
-    return paused.addListener(workletContext.createRunAsync(() => {
-      'worklet';
-      if (!paused.value) choreographer.start();
-    }));
-  });
-
   const renderFrame = useCallback(({timeSinceLastFrame}: FrameInfo) => {
     'worklet';
     if (!canRender || !characterSet || !vehicleEntities || !fleetRigs || !flames || !markerEntity ||
@@ -714,8 +706,7 @@ function SceneContent(props: SceneProps) {
       previous.handledAction = streetAction.value.id;
       previous.handledTrigger = trigger.value.id;
       previous.harborInteraction = harborInteraction.value;
-      // Retain the last frame under overlays while letting the GPU idle.
-      choreographer.stop();
+      // Retain the last frame under overlays. FilamentView owns the frame scheduler.
       return false;
     }
 
@@ -757,10 +748,10 @@ function SceneContent(props: SceneProps) {
     previous.pulseTime = Math.max(0, previous.pulseTime - dt);
     previous.rippleTime = Math.max(0, previous.rippleTime - dt);
     const command = jobCommand.value;
-    const request = vehicleCommand.value;
+    const serializedRequest = vehicleCommand.value;
     const switching = interaction.value !== previous.interaction;
     const restarting = command.serial !== previous.serial;
-    const dispatching = request.serial !== previous.dispatchSerial;
+    const dispatching = !stopped && serializedRequest !== '' && serializedRequest !== previous.lastVehicleCommand;
     const publicVehicleDistance = world.trafficSeat >= PUBLIC_HELICOPTER_INDEX && world.walking
       ? Math.hypot(world.heroX - world.carX, world.heroZ - world.carZ) : 0;
     const publicVehicleReleased = publicVehicleDistance > 60 || world.trafficSeat === PUBLIC_HELICOPTER_INDEX &&
@@ -806,6 +797,8 @@ function SceneContent(props: SceneProps) {
       interactWithVehicle(world, traffic);
     }
     if (dispatching) {
+      const request = JSON.parse(serializedRequest) as VehicleCommand;
+      previous.lastVehicleCommand = serializedRequest;
       previous.dispatchSerial = request.serial;
       previous.dispatchSucceeded = dispatchVehicle(world, request.vehicle, traffic, request.pad);
     }
@@ -1677,7 +1670,7 @@ function SceneContent(props: SceneProps) {
         upperFloor,
       });
     }
-  }, [bikeParts, canRender, distantTraffic, escalatorBelts, signalLamps, skyAsset, skyDay, skyNight, skyDome, renderableManager, renderer, choreographer, lightManager, sun, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, trafficRiders, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
+  }, [bikeParts, canRender, distantTraffic, escalatorBelts, signalLamps, skyAsset, skyDay, skyNight, skyDome, renderableManager, renderer, lightManager, sun, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, trafficRiders, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
     props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, performanceMode, resetFrame, clearSurface,
     jobCommand, vehicleCommand, availableJobs, interaction, stick, orbit, pitch, autoRun, throttle, brake, steerLeft, steerRight,
     climb, nitroRequest, descend, trigger, engineLevel, transformManager, publish]);

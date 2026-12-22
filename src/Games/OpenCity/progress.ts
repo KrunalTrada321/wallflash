@@ -166,10 +166,10 @@ export function saveProgress(progress: Progress) {
   getStorage().set(PROGRESS_KEY, JSON.stringify(progress));
 }
 
-export function watchProgress(onChange: (progress: Progress) => void, graphics: Progress['graphics']) {
+export function watchProgress(onChange: (progress: Progress) => void, graphics: Progress['graphics'], shouldRead = () => true) {
   const store = getStorage();
   return store.addOnValueChangedListener(key => {
-    if (key === PROGRESS_KEY) onChange(decodeProgress(store.getString(key), graphics));
+    if (key === PROGRESS_KEY && shouldRead()) onChange(decodeProgress(store.getString(key), graphics));
   });
 }
 

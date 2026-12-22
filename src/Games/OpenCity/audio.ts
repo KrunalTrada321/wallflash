@@ -176,9 +176,9 @@ function synchronize(mixer: Mixer, state: AudioState) {
   }
 }
 
-function playCue(mixer: Mixer, cue: AudioCue) {
+function playCue(mixer: Mixer, {type: cue, id}: CueEvent) {
   if (cue === 'gun') {
-    play(mixer, 'gun', 0.24);
+    play(mixer, 'gun', 0.30, false, .97 + id % 4 * .018);
     return;
   }
   stop(mixer, mixer.cue);
@@ -244,6 +244,6 @@ export function useGameAudio(state: AudioState, cue: CueEvent | null) {
   useEffect(() => {
     if (!cue || cue.id <= consumed.current) return;
     consumed.current = cue.id;
-    if (sound.current && !muted && (!paused || cue.type === 'result')) playCue(sound.current, cue.type);
+    if (sound.current && !muted && (!paused || cue.type === 'result')) playCue(sound.current, cue);
   }, [cue, paused, muted]);
 }

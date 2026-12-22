@@ -139,5 +139,5 @@ def fit_player(path):
 
 if __name__ == '__main__':
     fit_player(SCENE / 'player-npc-04.glb')
-    for filename, length in [('taildragger.glb', 7), ('passenger_jet.glb', 20)]:
+    for filename, length in [('taildragger.glb', 7), ('passenger_jet.glb', 20), ('private_jet.glb', 11)]:
         fit_plane(SCENE / filename, length)

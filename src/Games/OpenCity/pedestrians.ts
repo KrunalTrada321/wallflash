@@ -4,20 +4,22 @@ const LANDMARK_PEDESTRIANS = 4;
 const districts = [...city.districts,
   {name: 'Skyline Plaza', minX: -598, maxX: -581, minZ: 31, maxZ: 82},
   {name: 'Skyline Mall', minX: -677, maxX: -608, minZ: 22, maxZ: 88},
-  {name: 'Airport Terminal', minX: -747, maxX: -729, minZ: -4, maxZ: 49}];
+  {name: 'Airport Terminal', minX: -747, maxX: -729, minZ: -4, maxZ: 49},
+  {name: 'Cedar Loop', minX: -544, maxX: -513, minZ: -39, maxZ: -12},
+  {name: 'Eastbreak Island', minX: 280, maxX: 319, minZ: 135, maxZ: 171}];
 const districtPopulation: Record<string, number> = {
   'Marina Row': 8,
   'Harbor Park': 8,
   'West Market': 7,
   'Skyline Mall': 8,
   'Skyline Plaza': 6,
-  'Foundry Row': 1,
-  'Cypress Row': 1,
-  Breakwater: 0,
-  Railyard: 0,
-  'West Depot': 0,
-  'North Harbor': 0,
-  Hillview: 0,
+  'Foundry Row': 3,
+  'Cypress Row': 3,
+  Breakwater: 3,
+  Railyard: 2,
+  'West Depot': 3,
+  'North Harbor': 2,
+  Hillview: 2,
 };
 const districtRoutes = Array.from({length: 8}, (_, lane) => districts.flatMap(district => {
   const count = districtPopulation[district.name] ?? 3;

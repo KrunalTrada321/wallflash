@@ -1,7 +1,7 @@
 import React, {memo, useEffect, useMemo, useRef, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {Gesture, GestureDetector} from 'react-native-gesture-handler';
-import Animated, {runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming} from 'react-native-reanimated';
+import Animated, {runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming, type SharedValue} from 'react-native-reanimated';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Svg, {Circle, G, Line, Path, Polyline, Rect, Text as MapText} from 'react-native-svg';
 import type {GameHud} from './CityScene';
@@ -31,7 +31,8 @@ const roads = [
   ...city.streetsZ.map(z => `M ${west} ${z} H ${roadEnd}`),
   city.coast.road.map(({x, z}, index) => `${index ? 'L' : 'M'} ${x} ${z}`).join(' '),
 ].join(' ');
-const footprints = (style: string) => city.buildings.filter(building => building.style === style)
+const mapBuildings = city.buildings.filter(({width, depth}) => width * depth >= 190);
+const footprints = (style: string) => mapBuildings.filter(building => building.style === style)
   .map(({x, z, width, depth}) => `M ${x - width / 2} ${z - depth / 2} h ${width} v ${depth} h ${-width} Z`).join(' ');
 const glassBlocks = footprints('glass');
 const masonryBlocks = footprints('deco');
@@ -146,9 +147,9 @@ function PlayerMarker() {
   );
 }
 
-const CityLayers = memo(function CityLayers({hud, full = false, indoor = false, destination, path, missions, headingUp = false}: {
+const CityLayers = memo(function CityLayers({hud, full = false, indoor = false, destination, path, missions, headingUp = false, drawStreets = true}: {
   hud: GameHud; full?: boolean; indoor?: boolean; destination: Waypoint | null; path: WorldPoint[]; headingUp?: boolean;
-  missions: MissionMarker[];
+  missions: MissionMarker[]; drawStreets?: boolean;
 }) {
   const bounds = indoor ? MALL_BOUNDS : CITY_BOUNDS;
   const marker = indoor ? 0.23 : 1;
@@ -178,11 +179,7 @@ const CityLayers = memo(function CityLayers({hud, full = false, indoor = false, 
             </G>
           ))}
         </G>
-      ) : (
-        <>
-          <Streets full={full} />
-        </>
-      )}
+      ) : drawStreets && <Streets full={full} />}
       {!indoor && missions.map(mission => {
         if (!full && (mission.locked || mission.completed || Math.abs(hud.x - mission.x) > 85 || Math.abs(hud.z - mission.z) > 66)) return null;
         return <Circle key={mission.id} cx={mission.x} cy={mission.z} r={full ? 3.4 : 2.8}
@@ -211,8 +208,47 @@ const CityLayers = memo(function CityLayers({hud, full = false, indoor = false, 
 
 type MapData = {hud: GameHud; destination: Waypoint | null; path: WorldPoint[]; missions: MissionMarker[]};
 
+const WALKING_MAP = {x: -83, z: -48, width: 166, height: 80};
+const DRIVING_MAP = {x: -117, z: -69, width: 234, height: 114};
+// Leave room for the rotated driving viewport, movement between HUD updates, and tile changes.
+const STREET_TILE_SIZE = 448;
+const STREET_TILE_STEP = 128;
+
+const MinimapStreets = memo(function MinimapStreets({centerX, centerZ, size, mapX, mapZ, heading, displayScale, streetScale, verticalOffset}: {
+  centerX: number; centerZ: number; size: {width: number; height: number};
+  mapX: SharedValue<number>; mapZ: SharedValue<number>; heading: SharedValue<number>;
+  displayScale: number; streetScale: number; verticalOffset: number;
+}) {
+  const tileSize = STREET_TILE_SIZE * streetScale;
+  // Transform the native view so Android can reuse the static SVG's bitmap.
+  const position = useAnimatedStyle(() => {
+    const cos = Math.cos(heading.value);
+    const sin = Math.sin(heading.value);
+    const dx = (centerX - mapX.value) * displayScale;
+    const dz = (centerZ - mapZ.value) * displayScale;
+    return {transform: [
+      {translateX: dx * cos - dz * sin},
+      {translateY: dx * sin + dz * cos},
+      {rotate: `${heading.value}rad`},
+      {scale: displayScale / streetScale},
+    ]};
+  });
+  return (
+    <Animated.View pointerEvents="none" style={[styles.streetTile, {
+      left: (size.width - tileSize) / 2, top: (size.height - tileSize) / 2 + verticalOffset,
+      width: tileSize, height: tileSize,
+    }, position]}>
+      <Svg width="100%" height="100%"
+        viewBox={`${centerX - STREET_TILE_SIZE / 2} ${centerZ - STREET_TILE_SIZE / 2} ${STREET_TILE_SIZE} ${STREET_TILE_SIZE}`}>
+        <Streets full={false} />
+      </Svg>
+    </Animated.View>
+  );
+});
+
 export function Minimap({hud, destination, path, missions, open}: MapData & {open: () => void}) {
   const indoor = hud.insideMall;
+  const [size, setSize] = useState({width: 0, height: 0});
   const headingTarget = useRef(hud.yaw - Math.PI);
   const heading = useSharedValue(headingTarget.current);
   const mapX = useSharedValue(hud.x);
@@ -232,17 +268,28 @@ export function Minimap({hud, destination, path, missions, open}: MapData & {ope
   const northHeading = useAnimatedStyle(() => ({
     transform: [{rotate: `${heading.value}rad`}],
   }));
+  const viewport = hud.walking ? WALKING_MAP : DRIVING_MAP;
   const viewBox = indoor ? `${MALL_BOUNDS.x} ${MALL_BOUNDS.z} ${MALL_BOUNDS.width} ${MALL_BOUNDS.height}`
-    : hud.walking ? '-83 -48 166 80' : '-117 -69 234 114';
+    : `${viewport.x} ${viewport.z} ${viewport.width} ${viewport.height}`;
+  const cachedStreets = !indoor && size.width > 0 && size.height > 0;
+  const displayScale = Math.max(size.width / viewport.width, size.height / viewport.height);
+  const streetScale = Math.max(size.width / WALKING_MAP.width, size.height / WALKING_MAP.height);
+  const centerX = Math.round(hud.x / STREET_TILE_STEP) * STREET_TILE_STEP;
+  const centerZ = Math.round(hud.z / STREET_TILE_STEP) * STREET_TILE_STEP;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel="Open full city map" onPress={open}
       style={({pressed}) => [styles.mini, pressed && styles.pressed]}>
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <View style={StyleSheet.absoluteFill} pointerEvents="none" onLayout={({nativeEvent: {layout: {width, height}}}) => {
+        setSize(current => current.width === width && current.height === height ? current : {width, height});
+      }}>
+        {cachedStreets && <MinimapStreets centerX={centerX} centerZ={centerZ} size={size}
+          mapX={mapX} mapZ={mapZ} heading={heading} displayScale={displayScale} streetScale={streetScale}
+          verticalOffset={-(viewport.z + viewport.height / 2) * displayScale} />}
         <Svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio={indoor ? 'xMidYMid meet' : 'xMidYMid slice'}>
           {indoor ? <CityLayers hud={hud} full indoor destination={destination} path={path} missions={missions} /> : (
             <>
               <AnimatedMapGroup animatedProps={mapHeading}>
-                <CityLayers hud={hud} destination={destination} path={path} missions={missions} headingUp />
+                <CityLayers hud={hud} destination={destination} path={path} missions={missions} headingUp drawStreets={!cachedStreets} />
               </AnimatedMapGroup>
               <PlayerMarker />
             </>
@@ -463,6 +510,7 @@ function Legend({color, label}: {color: string; label: string}) {
 const styles = StyleSheet.create({
   mini: {width: 174, height: 84, backgroundColor: '#153943', borderColor: '#dcadd978',
     borderWidth: 1, borderRadius: 12, overflow: 'hidden'},
+  streetTile: {position: 'absolute'},
   pressed: {opacity: 0.8},
   compass: {position: 'absolute', left: 6, top: 4, flexDirection: 'row', alignItems: 'center'},
   north: {fontSize: 10, color: '#eff8ee', fontWeight: '900',

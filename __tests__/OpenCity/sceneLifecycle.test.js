@@ -2,6 +2,8 @@ import React from 'react';
 import renderer, {act} from 'react-test-renderer';
 import CityScene from '../../src/Games/OpenCity/CityScene';
 import {OUTFITS} from '../../src/Games/OpenCity/outfits';
+import {ANIMAL_ROUTES, animalPose} from '../../src/Games/OpenCity/CityAnimals';
+import {freeSpace} from '../../src/Games/OpenCity/simulation';
 
 jest.mock('../../src/assets/game/open-city/scene/city_expansion.glb', () => 1);
 jest.mock('../../src/assets/game/open-city/scene/flight_cape.glb', () => 2);
@@ -14,6 +16,11 @@ jest.mock('../../src/assets/game/open-city/scene/city_sky.glb', () => 8);
 jest.mock('../../src/assets/game/open-city/scene/passenger_jet.glb', () => 9);
 jest.mock('../../src/assets/game/open-city/scene/taildragger.glb', () => 10);
 jest.mock('../../src/assets/game/open-city/scene/traffic_distance.glb', () => 11);
+jest.mock('../../src/assets/game/open-city/scene/private_jet.glb', () => 12);
+jest.mock('../../src/assets/game/open-city/scene/city_dog.glb', () => 13);
+jest.mock('../../src/assets/game/open-city/scene/city_cat.glb', () => 14);
+jest.mock('../../src/assets/game/open-city/scene/city_horse.glb', () => 15);
+jest.mock('../../src/assets/game/open-city/scene/city_rabbit.glb', () => 16);
 jest.mock('../../src/Games/OpenCity/CrowdModels', () => ({
   __esModule: true,
   default: ({onAsset}) => {
@@ -69,10 +76,19 @@ jest.mock('react-native-filament', () => {
         mockModelMounted();
         return () => mockModelReleased();
       }, []);
-      const asset = source === 3 && mockHero || (source !== 5 && source !== 8 && mockSceneAsset);
+      const asset = source === 3 && mockHero || (![5, 8, 13, 14, 15, 16].includes(source) && mockSceneAsset);
       return asset ? {state: 'loaded', asset, rootEntity: {id: 1}} : {state: 'loading'};
     },
   };
+});
+
+test('all four animal routes stay on walkable land', () => {
+  for (const route of ANIMAL_ROUTES) {
+    for (let time = 0; time < 28; time += .25) {
+      const {x, z} = animalPose(route, time);
+      expect(freeSpace(x, z, .35)).toBe(true);
+    }
+  }
 });
 
 test('wearing an outfit updates the player clothes and accessories without replacing the hero', () => {

@@ -5,7 +5,7 @@ import expansion from './expansion.json';
 import {BIKES, isBike} from './bikes';
 import type {SavedLocation} from './progress';
 import {AIR_PADS, CAMPAIGN, isIsland, LANDING_PADS, VEHICLES, WATER_DOCKS, vehicleLength, type MissionId, type Parking, type VehicleId} from './campaign';
-import {airport, AIRPORT_PLANES, districtMall, districtMallWall, insideDistrictMall, isPlane, onAirportRunway} from './airportDistrict';
+import {airport, districtMall, districtMallWall, insideDistrictMall, isPlane, onAirportRunway, PLANE_SPECS} from './airportDistrict';
 
 export const DELIVERY_SECONDS = 90;
 export const SIMULATION_STEP = 1 / 60;
@@ -53,6 +53,10 @@ const harbor = city.harbor;
 const {east: cityEast, north: cityNorth, south: citySouth} = city.bounds;
 const {westLimit, eastLimit} = expansion;
 const {west: northGroundWest, east: northGroundEast, north: northGroundNorth, south: northGroundSouth} = expansion.northGround;
+const {west: highlandWest, north: highlandNorth, step: highlandStep} = highlands;
+const waterSurface = city.water.surface;
+type GroundTerrain = {heights: typeof highlands.heights; beach: typeof city.coast.beach; districts: typeof city.districts};
+const groundTerrainJson = JSON.stringify({heights: highlands.heights, beach: city.coast.beach, districts: city.districts} satisfies GroundTerrain);
 
 type PersonalVehicle = Parking & {vehicle: VehicleId; altitude?: number};
 const roadPickups: Parking[] = [
@@ -236,15 +240,18 @@ export function freeSpace(x: number, z: number, radius: number, allowWater = fal
 function baseGroundHeight(x: number, z: number) {
   'worklet';
   if (isIsland(x, z)) return 0.18;
-  if (x > cityEast) return city.water.surface - 1.0;
+  if (x > cityEast) return waterSurface - 1.0;
   if (z < northGroundSouth) return 0;
   if (isInsideGalleria(x, z)) return 0.18 + galleriaHeight(x, z);
-  const column = (x - highlands.west) / highlands.step;
-  const row = (z - highlands.north) / highlands.step;
+  // Camera, traffic, and pedestrian height queries reuse plain data in the render runtime.
+  const runtime = globalThis as typeof globalThis & {openCityGroundTerrain?: GroundTerrain};
+  const {heights, beach, districts} = runtime.openCityGroundTerrain ??= JSON.parse(groundTerrainJson) as GroundTerrain;
+  const column = (x - highlandWest) / highlandStep;
+  const row = (z - highlandNorth) / highlandStep;
   const i = Math.floor(column);
   const j = Math.floor(row);
-  const near = highlands.heights[j];
-  const far = highlands.heights[j + 1];
+  const near = heights[j];
+  const far = heights[j + 1];
   if (near && far && i >= 0 && i + 1 < near.length) {
     const u = column - i;
     const v = row - j;
@@ -252,9 +259,8 @@ function baseGroundHeight(x: number, z: number) {
       ? near[i] + u * (near[i + 1] - near[i]) + v * (far[i] - near[i])
       : far[i + 1] + (1 - u) * (far[i] - far[i + 1]) + (1 - v) * (near[i + 1] - far[i + 1]);
   }
-  const beach = city.coast.beach;
   if (x >= beach.west && z >= beach.north && z <= beach.south) return 0.012;
-  for (const district of city.districts) {
+  for (const district of districts) {
     if (x >= district.minX && x <= district.maxX && z >= district.minZ && z <= district.maxZ) {
       return 0.18;
     }
@@ -1113,19 +1119,18 @@ export function jump(world: World, forwardYaw = world.heroYaw) {
   return true;
 }
 
-function flyPlane(world: World, steer: number, gas: number, brake: number, climb: boolean, descend: boolean, dt: number) {
+function flyPlane(world: World, takeoff: number, steer: number, gas: number, brake: number, climb: boolean, descend: boolean, dt: number) {
   'worklet';
-  const plane = world.vehicle === 'passengerJet' ? AIRPORT_PLANES[0] : AIRPORT_PLANES[1];
   const airborne = world.altitude > 0.18;
-  const target = airborne ? Math.max(plane.takeoff * 0.9, gas * VEHICLES[world.vehicle].speed) : gas * VEHICLES[world.vehicle].speed;
-  const speed = approach(world.speed, brake > 0.05 ? (airborne ? plane.takeoff * 0.85 : 0) : target,
+  const target = airborne ? Math.max(takeoff * 0.9, gas * VEHICLES[world.vehicle].speed) : gas * VEHICLES[world.vehicle].speed;
+  const speed = approach(world.speed, brake > 0.05 ? (airborne ? takeoff * 0.85 : 0) : target,
     dt * (brake > 0.05 ? 22 : world.vehicle === 'passengerJet' ? 12 : 14));
   world.steering += (steer - world.steering) * (1 - Math.exp(-6 * dt));
   const yaw = world.carYaw - world.steering * (airborne ? 0.75 : 0.95 * Math.min(1, speed / 4)) * dt;
   const x = world.carX + Math.sin(yaw) * speed * dt;
   const z = world.carZ + Math.cos(yaw) * speed * dt;
   const onRunway = onAirportRunway(x, z);
-  if (climb && (airborne || onRunway && speed >= plane.takeoff)) world.altitude = Math.min(120, world.altitude + 9.5 * dt);
+  if (climb && (airborne || onRunway && speed >= takeoff)) world.altitude = Math.min(120, world.altitude + 9.5 * dt);
   if (descend && airborne) world.altitude = Math.max(onRunway ? 0 : Math.min(5.5, world.altitude), world.altitude - 7 * dt);
   const oldGround = Math.max(0.18, groundHeight(world.carX, world.carZ));
   const nextGround = Math.max(0.18, groundHeight(x, z));
@@ -1183,7 +1188,7 @@ function updateDistrictMall(world: World, forwardZ: number, dt: number) {
 function driveSpecialVehicle(world: World, steer: number, gas: number, brake: number, climb: boolean, descend: boolean, dt: number) {
   'worklet';
   if (isPlane(world.vehicle)) {
-    flyPlane(world, steer, gas, brake, climb, descend, dt);
+    flyPlane(world, PLANE_SPECS[world.vehicle].takeoff, steer, gas, brake, climb, descend, dt);
     return;
   }
   const vehicle = VEHICLES[world.vehicle];

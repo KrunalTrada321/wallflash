@@ -1,13 +1,20 @@
 import district from './westhaven.json';
 
-export const {airport, mall: districtMall, planes: AIRPORT_PLANES, runways} = district;
+export const {airport, mall: districtMall, runways} = district;
 const {west, east, north, south, doorNorth, doorSouth} = districtMall;
-export type PlaneId = 'passengerJet' | 'taildragger';
+export type PlaneId = 'passengerJet' | 'taildragger' | 'privateJet';
 
 export function isPlane(vehicle: string): vehicle is PlaneId {
   'worklet';
-  return vehicle === 'passengerJet' || vehicle === 'taildragger';
+  return vehicle === 'passengerJet' || vehicle === 'taildragger' || vehicle === 'privateJet';
 }
+
+export const AIRPORT_PLANES = district.planes.map(plane => {
+  if (!isPlane(plane.vehicle)) throw new Error('Unknown airport aircraft ' + plane.vehicle);
+  return {...plane, vehicle: plane.vehicle};
+});
+export const PLANE_SPECS = Object.fromEntries(AIRPORT_PLANES.map(plane => [plane.vehicle, plane])) as
+  Record<PlaneId, typeof AIRPORT_PLANES[number]>;
 
 export function insideDistrictMall(x: number, z: number) {
   'worklet';

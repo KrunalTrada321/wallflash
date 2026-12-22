@@ -5,7 +5,7 @@ import {PUBLIC_HELIPAD, type VehicleId} from './campaign';
 import {BIKES, isBike} from './bikes';
 import bikeTraffic from './bikeTraffic.json';
 import signals from './trafficSignals.json';
-import {AIRPORT_PLANES, isPlane} from './airportDistrict';
+import {AIRPORT_PLANES} from './airportDistrict';
 import {VEHICLES} from './campaign';
 
 export type Weapon = 'fists' | 'gun';
@@ -347,7 +347,6 @@ export function createTraffic() {
     }
     if (index >= FIRST_PUBLIC_PLANE_INDEX) {
       const {vehicle, x, z, yaw, length} = AIRPORT_PLANES[index - FIRST_PUBLIC_PLANE_INDEX];
-      if (!isPlane(vehicle)) throw new Error('Unknown airport aircraft ' + vehicle);
       return {x, z, yaw, vehicle, name: VEHICLES[vehicle].name, length, state: 'parked', speed: 0, distance: 0, route: -1};
     }
     if (index >= FIRST_PUBLIC_BIKE_INDEX) {

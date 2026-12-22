@@ -57,6 +57,15 @@ test('older saves keep their coin balance and receive the original outfit', () =
 });
 const location = {x: -24, z: 57.8, yaw: 0, walking: true, vehicle: 'ferrari', altitude: 0};
 
+test.each(['Foundry Row', 'Cypress Row', 'Breakwater', 'Railyard', 'West Depot', 'North Harbor', 'Hillview'])(
+  '%s has pedestrians on walkable land', name => {
+    const {minX, maxX, minZ, maxZ} = city.districts.find(district => district.name === name);
+    const residents = createPeople().filter(person => person.x > minX && person.x < maxX &&
+      person.z > minZ && person.z < maxZ && freeSpace(person.x, person.z, 0.3));
+    expect(residents.length).toBeGreaterThanOrEqual(2);
+  },
+);
+
 test('the city routes, ground collision and saved locations include both extensions', () => {
   const west = expansion.waypoints[0];
   const east = expansion.waypoints[1];

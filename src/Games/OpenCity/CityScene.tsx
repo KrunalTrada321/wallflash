@@ -24,7 +24,7 @@ import type {SharedValue} from 'react-native-reanimated';
 import {useRunOnJS, useSharedValue, type ISharedValue} from 'react-native-worklets-core';
 import city from './waterfront.json';
 import bikeTraffic from './bikeTraffic.json';
-import {districtMall, insideDistrictMall, isPlane} from './airportDistrict';
+import {AIRPORT_PLANES, districtMall, insideDistrictMall, isPlane} from './airportDistrict';
 import {BIKES, BIKE_IDS, bikeTelemetry, isBike, type BikeId} from './bikes';
 import {OUTFITS, type OutfitId} from './outfits';
 import supercars from './supercars.json';
@@ -61,6 +61,7 @@ import {CAMPAIGN, PUBLIC_HELIPAD, VEHICLES, type MissionId, type VehicleId} from
 import type {OwnedPickup, SavedLocation} from './progress';
 import {animationInView, CITY_LIGHTS, cityLightCycle, frameDelta, selectCrowd} from './runtime';
 import {useCityPerformance} from './performance';
+import {ANIMAL_ROUTES, animalPose, useCityAnimals} from './CityAnimals';
 import CrowdModels, {CROWD_MODEL_COUNT, CROWD_COPIES, CROWD_CAPACITY, VISIBLE_CROWD_LIMIT} from './CrowdModels';
 import {
   attackPeople, COUNTER_LENGTH, PUNCH_CONTACT, createPeople, createTraffic, FIRST_PUBLIC_BIKE_INDEX, FIRST_PUBLIC_PLANE_INDEX, KNOCKDOWN_SECONDS, PUBLIC_HELICOPTER_INDEX, TRAFFIC_COUNT, TRAFFIC_ENTITY_COUNT,
@@ -93,9 +94,12 @@ const DISTRICT_MODEL: number = require('../../assets/game/open-city/scene/westha
 const SKY_MODEL: number = require('../../assets/game/open-city/scene/city_sky.glb');
 const PASSENGER_MODEL: number = require('../../assets/game/open-city/scene/passenger_jet.glb');
 const TAILDRAGGER_MODEL: number = require('../../assets/game/open-city/scene/taildragger.glb');
+const PRIVATE_JET_MODEL: number = require('../../assets/game/open-city/scene/private_jet.glb');
 const VERTICAL: [number, number, number] = [0, 1, 0];
 const AXLE: Float3 = [1, 0, 0];
 const FORWARD: Float3 = [0, 0, 1];
+const SHOT_EFFECT_SECONDS = .058;
+const MUZZLE_FLASH_SECONDS = .038;
 const BOOST_FLAME_INSTANCES = {instanceCount: 3};
 const HELICOPTER_INSTANCES = {instanceCount: 2};
 const TRAFFIC_RIDER_OUTFITS = [OUTFITS.track, OUTFITS.workwear, OUTFITS.racing];
@@ -108,7 +112,7 @@ const PERFORMANCE_RESOLUTION: DynamicResolutionOptions = {
   ...BALANCED_RESOLUTION, minScale: [0.85, 0.85],
 };
 let nextSceneId = 0;
-export const CITY_ASSET_COUNT = 23 + CROWD_MODEL_COUNT;
+export const CITY_ASSET_COUNT = 24 + CROWD_MODEL_COUNT;
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
 export type JobCommand = {serial: number; id: MissionId | null; attempt: number; checkpoint: number; remaining: number;
   resume?: boolean; harborStage?: HarborStage};
@@ -319,6 +323,8 @@ function createDrawState(world: World) {
     cameraEye: [0, 0, 0] as Float3,
     cameraTarget: [0, 0, 0] as Float3,
     peopleTime: 0.04,
+    animalTick: -1,
+    animalsVisible: ANIMAL_ROUTES.map(() => false),
     slowFrames: 0,
     smoothFrames: 0,
     reduceDetail: false,
@@ -379,12 +385,11 @@ function createDrawState(world: World) {
     streetSound: 'punch' as StreetSound,
     streetSoundId: 0,
     pulseTime: 0,
-    pulseX: 0,
-    pulseY: 0,
-    pulseZ: 0,
+    shotEndX: 0,
+    shotEndY: 0,
+    shotEndZ: 0,
     pulseYaw: 0,
     shotPitch: 0,
-    pulseRange: 1,
     effectVisible: true,
     flashVisible: true,
     rippleTime: 0,
@@ -446,6 +451,8 @@ function SceneContent(props: SceneProps) {
   const skyModel = useModel(SKY_MODEL);
   const passengerModel = useModel(PASSENGER_MODEL);
   const taildraggerModel = useModel(TAILDRAGGER_MODEL);
+  const privateJetModel = useModel(PRIVATE_JET_MODEL);
+  const animals = useCityAnimals(nameComponentManager);
   const capeModel = useModel(FLIGHT_CAPE_MODEL, {addToScene: false});
   const heroModel = useModel(HERO_MODEL, HERO_INSTANCES);
   const [crowdAssets, setCrowdAssets] = useState<(FilamentAsset | undefined)[]>(() => Array(CROWD_MODEL_COUNT).fill(undefined));
@@ -498,6 +505,7 @@ function SceneContent(props: SceneProps) {
     }))), [signalAsset]);
   const passengerJet = passengerModel.state === 'loaded' ? passengerModel.rootEntity : undefined;
   const taildragger = taildraggerModel.state === 'loaded' ? taildraggerModel.rootEntity : undefined;
+  const privateJet = privateJetModel.state === 'loaded' ? privateJetModel.rootEntity : undefined;
   const capeAsset = capeModel.state === 'loaded' ? capeModel.asset : undefined;
   const capeEntity = capeModel.state === 'loaded' ? capeModel.rootEntity : undefined;
   const carAsset = car.state === 'loaded' ? car.asset : undefined;
@@ -596,24 +604,25 @@ function SceneContent(props: SceneProps) {
     return {apex, touring, pickup, traffic: traffic.filter((rig): rig is NonNullable<typeof rig> => rig !== null)};
   }, [fleetAsset, transformManager]);
   const vehicleEntities = useMemo(() => {
-    if (!bikeParts || !carEntity || !fleetRigs || !boatEntity || !helicopterEntity || !passengerJet || !taildragger) return undefined;
+    if (!bikeParts || !carEntity || !fleetRigs || !boatEntity || !helicopterEntity || !passengerJet || !taildragger || !privateJet) return undefined;
     const bikeEntities = Object.fromEntries(bikeParts.map(part => [part.id, part.body!])) as Record<BikeId, Entity>;
     return {...bikeEntities, ferrari: carEntity, touring: fleetRigs.touring.entity,
-      pickup: fleetRigs.pickup.entity, apex: fleetRigs.apex.entity, boat: boatEntity, helicopter: helicopterEntity, passengerJet, taildragger};
-  }, [bikeParts, boatEntity, carEntity, fleetRigs, helicopterEntity, passengerJet, taildragger]);
+      pickup: fleetRigs.pickup.entity, apex: fleetRigs.apex.entity, boat: boatEntity, helicopter: helicopterEntity,
+      passengerJet, taildragger, privateJet};
+  }, [bikeParts, boatEntity, carEntity, fleetRigs, helicopterEntity, passengerJet, taildragger, privateJet]);
   const trafficBikeBodies = useMemo(() => {
     if (!bikeAsset) return undefined;
     const bodies = bikeTraffic.map(({model}) => bikeAsset.getFirstEntityByName(model));
     return bodies.every((body): body is Entity => body != null) ? bodies : undefined;
   }, [bikeAsset]);
   const trafficEntities = useMemo(() => {
-    if (!fleetRigs || !helicopterParts || !trafficBikeBodies || !passengerJet || !taildragger) return undefined;
+    if (!fleetRigs || !helicopterParts || !trafficBikeBodies || !vehicleEntities) return undefined;
     return [...fleetRigs.traffic.map(rig => rig.entity), helicopterParts.trainer, ...trafficBikeBodies,
-      passengerJet, taildragger];
-  }, [fleetRigs, helicopterParts, trafficBikeBodies, passengerJet, taildragger]);
+      ...AIRPORT_PLANES.map(({vehicle}) => vehicleEntities[vehicle])];
+  }, [fleetRigs, helicopterParts, trafficBikeBodies, vehicleEntities]);
   const assetsLoaded = [bikeAsset, cityAsset, expansionAsset, stuntAsset, signalAsset, carAsset, ...crowdAssets, heroAsset, markerEntity,
     fleetAsset, flameAsset, gunEntity, traceEntity, flashEntity, rippleEntity, ringEntity,
-    boatEntity, helicopterAsset, rotorAsset, districtAsset, skyAsset, passengerJet, taildragger, distantFleetAsset].filter(Boolean).length;
+    boatEntity, helicopterAsset, rotorAsset, districtAsset, skyAsset, passengerJet, taildragger, privateJet, distantFleetAsset].filter(Boolean).length;
   const {onAssetsLoaded} = props;
   useEffect(() => onAssetsLoaded(assetsLoaded), [assetsLoaded, onAssetsLoaded]);
   const characterSet = useMemo(() => {
@@ -865,10 +874,12 @@ function SceneContent(props: SceneProps) {
     if (newAction && action.kind === 'attack' && weapon === 'fists' && action.weapon === 'fists') previous.attackBuffer = 0.18;
     const attack = weapon === 'fists' ? previous.attackBuffer > 0 : wantsFire || newAction && action.kind === 'attack' && action.weapon === weapon;
     const canFight = world.walking && !world.swimming && !wasInsideMall && world.lift < 0.4 && previous.hurtTime <= 0.21;
+    const canShowGun = !(world.lift < districtMall.floors * districtMall.floorHeight && insideDistrictMall(world.heroX, world.heroZ)) &&
+      !(world.lift > .45 && previous.jumpHoldTime > .22);
     if (attack && world.walking && !world.swimming && !wasInsideMall && previous.attackCooldown <= 0 &&
-      (weapon === 'gun' || canFight)) {
+      (weapon === 'gun' ? canShowGun : canFight)) {
       const fists = weapon === 'fists';
-      const yaw = fists ? world.heroYaw : world.walkingYaw + orbitAngle;
+      const yaw = fists ? world.heroYaw : previous.cameraYaw;
       const shotPitch = fists ? 0 : Math.max(-0.75, Math.min(0.75, previous.cameraPitch * 0.84));
       // Aim a punch now, but resolve its damage when the extended fist arrives.
       const strike = attackPeople(people, weapon, world.heroX, world.heroZ, yaw, shotPitch, world.lift, !fists);
@@ -888,13 +899,12 @@ function SceneContent(props: SceneProps) {
       previous.streetSoundId += 1;
       if (!fists) {
         previous.aimKick = weaponInfo.gun.cooldown;
-        previous.pulseTime = 0.035;
-        previous.pulseX = world.heroX + Math.sin(strike.yaw) * 0.87;
-        previous.pulseY = groundHeight(world.heroX, world.heroZ) + world.lift + 1.27;
-        previous.pulseZ = world.heroZ + Math.cos(strike.yaw) * 0.87;
+        previous.pulseTime = SHOT_EFFECT_SECONDS;
+        previous.shotEndX = world.heroX + Math.sin(strike.yaw) * strike.range;
+        previous.shotEndY = groundHeight(world.heroX, world.heroZ) + world.lift + 1.27 + Math.tan(shotPitch) * strike.range;
+        previous.shotEndZ = world.heroZ + Math.cos(strike.yaw) * strike.range;
         previous.pulseYaw = strike.yaw;
         previous.shotPitch = shotPitch;
-        previous.pulseRange = Math.max(0.1, strike.range - 0.87) / Math.cos(shotPitch);
       }
     }
     if (meleeImpactDue && canFight && weapon === 'fists') {
@@ -977,7 +987,7 @@ function SceneContent(props: SceneProps) {
     const insideMall = world.walking && world.lift < 4 && isInsideGalleria(world.heroX, world.heroZ);
     const indoors = insideMall || districtInterior;
     const drawnWeapon = world.walking && !world.swimming && !indoors && !flying ? weapon : 'fists';
-    const bodyYaw = drawnWeapon === 'gun' ? world.walkingYaw + orbitAngle : heroYaw;
+    const bodyYaw = drawnWeapon === 'gun' ? previous.cameraYaw : heroYaw;
     const roll = !world.walking && isBike(world.vehicle) ? bikeTelemetry(world.vehicle, world.speed, world.steering).lean :
       !world.walking && plane && world.altitude > 0.35 ? world.steering * 0.35 :
       !world.walking && vehicleMode === 'road' ? world.steering * Math.min(0.045, Math.abs(world.speed) * 0.002) : 0;
@@ -1153,8 +1163,9 @@ function SceneContent(props: SceneProps) {
           continue;
         }
         const range = Math.max(Math.abs(movingCar.x - focusX), Math.abs(movingCar.z - focusZ));
-        const aircraft = index === PUBLIC_HELICOPTER_INDEX || index >= FIRST_PUBLIC_PLANE_INDEX;
-        const trafficRange = aircraft && !insideMall ? 120 : roadTrafficRange;
+        const publicPlane = index >= FIRST_PUBLIC_PLANE_INDEX;
+        const aircraft = index === PUBLIC_HELICOPTER_INDEX || publicPlane;
+        const trafficRange = aircraft && !indoors ? (publicPlane ? 165 : 120) : roadTrafficRange;
         const nearby = range < trafficRange && (!underLoad || aircraft || range < 45 ||
           animationInView(movingCar.x, 0.8, movingCar.z, previous.cameraEye, previous.cameraTarget));
         const wasLowDetail = previous.trafficLowDetail[index];
@@ -1181,7 +1192,7 @@ function SceneContent(props: SceneProps) {
               previous.trafficLowDetail[index] = useLowDetail;
             }
             const ground = groundHeight(x, z);
-            const floor = trainer || index >= FIRST_PUBLIC_PLANE_INDEX ? Math.max(0.18, ground) + height : ground;
+            const floor = trainer || publicPlane ? Math.max(0.18, ground) + height : ground;
             if (rider) {
               setTiltedPose(transformManager, previous.position, entity, x, floor + 0.022, z, movingCar.yaw, 0, lean);
               setTiltedPose(transformManager, previous.position, rider, x, movingCar.state === 'moving' ? floor + 0.022 : -120,
@@ -1214,14 +1225,6 @@ function SceneContent(props: SceneProps) {
         }
         previous.trafficVisible[index] = nearby;
       }
-      if (previous.pulseTime > 0) {
-        transformManager.setEntityScale(traceEntity, [0.36, 0.36, previous.pulseRange], false);
-        transformManager.setEntityRotation(traceEntity, -previous.shotPitch, AXLE, true);
-        transformManager.setEntityRotation(traceEntity, previous.pulseYaw, VERTICAL, true);
-        transformManager.setEntityPosition(traceEntity, [previous.pulseX,
-          previous.pulseY + Math.tan(previous.shotPitch) * 0.48, previous.pulseZ], true);
-      } else if (previous.effectVisible) transformManager.setEntityPosition(traceEntity, [0, -12, 0], false);
-      previous.effectVisible = previous.pulseTime > 0;
       if (previous.rippleTime > 0) {
         const spread = 0.50 + (0.7 - previous.rippleTime) * 1.9;
         transformManager.setEntityScale(rippleEntity, [spread, 1, spread], false);
@@ -1330,22 +1333,60 @@ function SceneContent(props: SceneProps) {
       previous.weaponsPlaced = true;
       previous.visibleWeapon = drawnWeapon;
     }
-    if (drawnWeapon !== 'fists') {
+    const shotVisible = drawnWeapon === 'gun' && previous.pulseTime > 0;
+    const flashVisible = shotVisible && SHOT_EFFECT_SECONDS - previous.pulseTime < MUZZLE_FLASH_SECONDS;
+    let tracerVisible = false;
+    if (drawnWeapon === 'gun') {
       const palm = characterSet.hand ? transformManager.getWorldTransform(characterSet.hand).translation :
         [heroX + Math.cos(heroYaw) * 0.26, heroFloor + 0.93, heroZ - Math.sin(heroYaw) * 0.26];
       const firing = previous.aimKick > 0;
       const barrelYaw = firing ? previous.pulseYaw : bodyYaw;
-      const barrelPitch = firing ? previous.shotPitch + Math.sin(previous.aimKick * 26) * 0.08 : previous.cameraPitch * 0.84;
+      const recoil = firing ? Math.sin(Math.PI * previous.aimKick / weaponInfo.gun.cooldown) * previous.aimKick * .65 : 0;
+      const barrelPitch = firing ? previous.shotPitch + recoil : previous.cameraPitch * 0.84;
       setTiltedPose(transformManager, previous.position, gunEntity, palm[0], palm[1], palm[2], barrelYaw, -barrelPitch);
-      if (previous.pulseTime > 0) {
-        const forward = Math.cos(barrelPitch) * 0.63;
-        setTiltedPose(transformManager, previous.position, flashEntity, palm[0] + Math.sin(barrelYaw) * forward,
-          palm[1] + Math.sin(barrelPitch) * 0.63 + 0.085, palm[2] + Math.cos(barrelYaw) * forward, barrelYaw, -barrelPitch);
+      if (shotVisible) {
+        const forward = Math.cos(barrelPitch) * .62 - Math.sin(barrelPitch) * .085;
+        const muzzleX = palm[0] + Math.sin(barrelYaw) * forward;
+        const muzzleY = palm[1] + Math.sin(barrelPitch) * .62 + Math.cos(barrelPitch) * .085;
+        const muzzleZ = palm[2] + Math.cos(barrelYaw) * forward;
+        if (flashVisible) setTiltedPose(transformManager, previous.position, flashEntity, muzzleX, muzzleY, muzzleZ, barrelYaw, -barrelPitch);
+        const dx = previous.shotEndX - muzzleX, dy = previous.shotEndY - muzzleY, dz = previous.shotEndZ - muzzleZ;
+        const distance = Math.hypot(dx, dy, dz);
+        if (distance > .2 && dx * Math.sin(barrelYaw) + dz * Math.cos(barrelYaw) > 0) {
+          const head = Math.min(1, 1.15 - previous.pulseTime / SHOT_EFFECT_SECONDS);
+          const tail = Math.max(0, head - Math.min(.55, 4 / distance));
+          transformManager.setEntityScale(traceEntity, [.22, .22, distance * (head - tail)], false);
+          transformManager.setEntityRotation(traceEntity, -Math.atan2(dy, Math.hypot(dx, dz)), AXLE, true);
+          transformManager.setEntityRotation(traceEntity, Math.atan2(dx, dz), VERTICAL, true);
+          transformManager.setEntityPosition(traceEntity, [muzzleX + dx * tail, muzzleY + dy * tail, muzzleZ + dz * tail], true);
+          tracerVisible = true;
+        }
       }
     }
-    const flashVisible = drawnWeapon === 'gun' && previous.pulseTime > 0;
+    if (!tracerVisible && previous.effectVisible) transformManager.setEntityPosition(traceEntity, [0, -120, 0], false);
+    previous.effectVisible = tracerVisible;
     if (!flashVisible && previous.flashVisible) transformManager.setEntityPosition(flashEntity, [0, -120, 0], false);
     previous.flashVisible = flashVisible;
+    const animalTick = Math.floor(previous.time * 18);
+    for (let index = 0; index < animals.length; index += 1) {
+      const animal = animals[index];
+      if (!animal) continue;
+      const route = ANIMAL_ROUTES[index];
+      const near = !indoors && Math.hypot(route.x - focusX, route.z - focusZ) < 44;
+      if (!near) {
+        if (previous.animalsVisible[index]) scene.removeAssetEntities(animal.asset);
+      } else if (!previous.animalsVisible[index] || previous.animalTick !== animalTick) {
+        const pose = animalPose(route, previous.time);
+        setPose(transformManager, previous.position, animal.rootEntity, pose.x, groundHeight(pose.x, pose.z) + pose.lift, pose.z, pose.yaw);
+        if (animal.walk && animal.walk.duration > 0) {
+          animal.walk.animator.applyAnimation(animal.walk.clip, previous.time % animal.walk.duration);
+          animal.walk.animator.updateBoneMatrices();
+        }
+        if (!previous.animalsVisible[index]) scene.addAssetEntities(animal.asset);
+      }
+      previous.animalsVisible[index] = near;
+    }
+    previous.animalTick = animalTick;
     const peopleRate = 20;
     previous.peopleTime += dt;
     const peopleTickDue = previous.firstFrame || previous.peopleTime >= 1 / peopleRate;
@@ -1497,10 +1538,11 @@ function SceneContent(props: SceneProps) {
     previous.cameraX += (cameraX - previous.cameraX) * blend;
     previous.cameraY += (cameraY - previous.cameraY) * blend;
     previous.cameraZ += (cameraZ - previous.cameraZ) * blend;
-    const lookAhead = armed ? 7.5 : Math.min(0.8, distance * 0.12);
-    const lookUp = armed ? previous.cameraPitch * 7.5 : Math.max(0, previous.cameraPitch - 0.50) * 3.6;
+    const lookAhead = armed ? weaponInfo.gun.range : Math.min(0.8, distance * 0.12);
+    const lookUp = armed ? .05 + Math.tan(Math.max(-.75, Math.min(.75, previous.cameraPitch * .84))) * lookAhead :
+      Math.max(0, previous.cameraPitch - 0.50) * 3.6;
     previous.cameraEye[0] = previous.cameraX;
-    previous.cameraEye[1] = previous.cameraY;
+    previous.cameraEye[1] = previous.cameraY + (armed ? previous.aimKick * .43 : 0);
     previous.cameraEye[2] = previous.cameraZ;
     previous.cameraTarget[0] = focusX - backX * lookAhead;
     previous.cameraTarget[1] = aimHeight + lookUp;
@@ -1670,7 +1712,7 @@ function SceneContent(props: SceneProps) {
         upperFloor,
       });
     }
-  }, [bikeParts, canRender, distantTraffic, escalatorBelts, signalLamps, skyAsset, skyDay, skyNight, skyDome, renderableManager, renderer, lightManager, sun, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, trafficRiders, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
+  }, [animals, bikeParts, canRender, distantTraffic, escalatorBelts, signalLamps, skyAsset, skyDay, skyNight, skyDome, renderableManager, renderer, lightManager, sun, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, trafficRiders, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
     props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, performanceMode, resetFrame, clearSurface,
     jobCommand, vehicleCommand, availableJobs, interaction, stick, orbit, pitch, autoRun, throttle, brake, steerLeft, steerRight,
     climb, nitroRequest, descend, trigger, engineLevel, transformManager, publish]);

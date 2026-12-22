@@ -6,8 +6,9 @@
     {"x": -863, "north": -165, "south": 123, "width": 16}
   ],
   "planes": [
-    {"vehicle": "passengerJet", "x": -807, "z": -168, "yaw": 0, "length": 20, "takeoff": 32},
-    {"vehicle": "taildragger", "x": -863, "z": -141, "yaw": 0, "length": 7, "takeoff": 20}
+    {"vehicle": "passengerJet", "x": -807, "z": -87, "yaw": 0, "length": 20, "takeoff": 32},
+    {"vehicle": "taildragger", "x": -863, "z": -58, "yaw": 0, "length": 7, "takeoff": 20},
+    {"vehicle": "privateJet", "x": -799, "z": 18, "yaw": 0, "length": 11, "takeoff": 26}
   ],
   "mall": {
     "west": -681, "east": -605, "north": 18, "south": 92,

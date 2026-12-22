@@ -790,11 +790,13 @@ def make_service_rifle():
 
 def make_shot_flash():
     mesh = Mesh()
-    for angle in (0, math.tau / 6, math.tau / 3):
-        x, y = math.cos(angle) * 0.14, math.sin(angle) * 0.14
-        points = [(x, y, -0.04), (0, 0, 0.28), (-x, -y, -0.04), (0, 0, -0.09)]
-        mesh.face(points, (0, 1, 0), "#ffe8ac", "lamp")
-        mesh.face(points[::-1], (0, -1, 0), "#ffe8ac", "lamp")
+    for i in range(4):
+        angle = i * math.pi / 4
+        dx, dy = math.cos(angle), math.sin(angle)
+        for width, length, color in ((.12, .33 + .055 * (i % 3), '#ff9a38'), (.048, .20, '#fff4d3')):
+            points = [(dx * width, dy * width, .035), (0, 0, length), (-dx * width, -dy * width, .035), (0, 0, -.025)]
+            mesh.face(points, (0, 1, 0), color, 'lamp')
+            mesh.face(points[::-1], (0, -1, 0), color, 'lamp')
     return mesh
 
 
@@ -1008,15 +1010,89 @@ def add_character_actions(name):
 
 def make_speedboat():
     mesh = Mesh()
-    hull = [(-1.2, 0.38, -2.3), (1.2, 0.38, -2.3), (1.04, 0.38, 1.3), (0, 0.53, 2.57), (-1.04, 0.38, 1.3)]
-    keel = [(x * .70, -0.3, z * .86) for x, y, z in hull]
-    mesh.face(tuple(reversed(hull)), (0, 1, 0), "#e9e4d9", "sports_paint")
-    for i in range(len(hull)):
-        j = (i + 1) % len(hull)
-        normal = (0, 0, -1) if i == 0 else (1 if i < 3 else -1, 0, 0)
-        mesh.face([hull[i], hull[j], keel[j], keel[i]], normal, "#358a98", "sports_paint")
-    mesh.box(0, .40, .26, 1.26, .36, .16, "#4a697a", "glass")
-    mesh.box(0, .37, -.54, 1.56, .33, .57, "#6a4d44")
+    sections = [(-2.30, 1.07, .40), (-1.7, 1.19, .43), (-.65, 1.22, .46),
+                (.45, 1.17, .48), (1.25, .94, .51), (1.93, .56, .57), (2.40, .20, .64), (2.57, .035, .68)]
+
+    def hull_ring(scale, drop):
+        return [(-w * scale, y - drop, z) for z, w, y in sections] + [
+            (w * scale, y - drop, z) for z, w, y in reversed(sections)]
+
+    gunwale, stripe, chine, keel = (hull_ring(scale, drop) for scale, drop in
+                                    ((1, 0), (1.01, .09), (.85, .32), (.30, .64)))
+    for outer, inner, color, surface in ((gunwale, stripe, '#e7eef0', 'sports_paint'),
+                                         (stripe, chine, '#246d89', 'sports_paint'),
+                                         (chine, keel, '#1e3443', 'paint')):
+        for i, a in enumerate(outer):
+            j = (i + 1) % len(outer)
+            b = outer[j]
+            normal = (a[2] - b[2], 0, b[0] - a[0])
+            length = math.hypot(*normal)
+            mesh.face([a, inner[i], inner[j], b], tuple(v / length for v in normal), color, surface)
+    for ring, normal, color in ((gunwale, (0, 1, 0), '#ece8de'), (keel, (0, -1, 0), '#162c39')):
+        # Convex ring sections make narrow quads rather than a large non-planar face.
+        for i in range(len(sections) - 1):
+            face = [ring[i], ring[i + 1], ring[-i - 2], ring[-i - 1]]
+            mesh.face(face[::-1] if normal[1] < 0 else face, normal, color)
+
+    mesh.box(0, .46, -.51, 1.72, .035, 2.25, '#4a5458')
+    for side in (-1, 1):
+        mesh.box(side * .92, .47, -.46, .19, .09, 2.35, '#f3f0e5')
+        mesh.box(side * .43, .49, -.60, .53, .23, .52, '#c39673')
+        mesh.box(side * .43, .63, -.82, .50, .31, .12, '#365263')
+        mesh.box(side * .43, .77, -.85, .38, .12, .11, '#c39673')
+        mesh.box(side * .91, .52, -1.90, .12, .11, .25, '#9da9b0', 'metal')
+        mesh.box(side * .79, .50, .56, .16, .10, .20, '#ce4d48' if side < 0 else '#50a98b', 'lamp')
+    mesh.box(0, .47, -1.46, 1.54, .20, .48, '#d8b795')
+    mesh.box(0, .60, -1.67, 1.52, .21, .17, '#8e6557')
+    mesh.box(.39, .49, .27, .54, .24, .43, '#1d2932')
+    mesh.box(.39, .74, .21, .42, .035, .22, '#476b7f', 'glass')
+    for x in (.25, .39, .53):
+        mesh.tube((x, .765, .20), (x, .78, .20), .046, .043, '#202c32', 'metal')
+    for x0, x1 in ((-.79, -.03), (.03, .79)):
+        panel = [(x0, .70, .51), (x0 * .84, 1.03, .32), (x1 * .84, 1.03, .32), (x1, .70, .51)]
+        for points in (panel, panel[::-1]):
+            mesh.face(points, (0, .5, .87), '#52788c', 'glass')
+        mesh.box((x0 + x1) * .42, 1.015, .32, (x1 - x0) * .86, .024, .035, '#a7b2b8', 'metal')
+    mesh.box(0, .46, -2.08, 1.61, .065, .34, '#9b7051')
+    for i in range(5):
+        mesh.box(0, .525, -2.21 + i * .065, 1.59, .009, .018, '#4f3d33')
+    for x in (-.37, .37):
+        mesh.tube((x, -.34, -2.38), (x, .37, -2.38), .095, .18, '#273842', 'metal', 12)
+        mesh.box(x, .30, -2.37, .40, .44, .37, '#273842', 'sports_paint')
+        mesh.box(x, .53, -2.565, .25, .071, .024, '#66a5bc')
+    return mesh
+
+
+def make_city_rabbit():
+    mesh = Mesh()
+
+    def form(center, radii, color, sides=12, rows=6):
+        def vertex(row, side):
+            latitude, angle = math.pi * row / rows, math.tau * side / sides
+            normal = (math.sin(latitude) * math.sin(angle), math.cos(latitude), math.sin(latitude) * math.cos(angle))
+            point = tuple(axis + r * n for axis, r, n in zip(center, radii, normal))
+            gradient = tuple(n / r for n, r in zip(normal, radii))
+            length = math.hypot(*gradient)
+            return point, tuple(v / length for v in gradient)
+        for row in range(rows):
+            for side in range(sides):
+                corners = [(row, side), (row + 1, side), (row + 1, side + 1), (row, side + 1)]
+                if row == 0: del corners[-1]
+                if row == rows - 1: del corners[2]
+                points, normals = zip(*(vertex(*corner) for corner in corners))
+                mesh.face(points, normals[0], color, vertex_normals=normals)
+
+    form((0, .19, -.04), (.13, .15, .21), '#947252')
+    form((0, .26, .125), (.097, .117, .103), '#a78360')
+    form((0, .20, .19), (.066, .059, .057), '#d8bf98')
+    form((0, .156, -.229), (.069, .065, .061), '#eee1c9')
+    for side in (-1, 1):
+        form((side * .055, .398, .105), (.034, .118, .036), '#a98361', 10)
+        form((side * .054, .418, .128), (.018, .077, .014), '#c99184', 8)
+        form((side * .084, .04, -.092), (.058, .039, .088), '#795a42', 10)
+        form((side * .052, .036, .139), (.033, .036, .066), '#a78360', 10)
+        form((side * .077, .282, .182), (.016, .015, .014), '#1d1920', 8)
+    form((0, .22, .239), (.021, .014, .014), '#825654', 8)
     return mesh
 
 
@@ -1374,11 +1450,28 @@ def make_sounds():
     make_audio("punch", 0.18, lambda t: (0.42 * math.sin(math.tau * 93 * t) + noise.uniform(-0.25, 0.25))
                * min(1, t * 500) * math.exp(-29 * t))
     make_audio("swing", 0.16, lambda t: noise.uniform(-0.19, 0.19) * math.sin(math.pi * t / 0.16) * math.exp(-8 * t))
-    make_audio("gunshot", 0.27, lambda t: (0.59 * noise.uniform(-1, 1) * math.exp(-36 * t)
-                                           + 0.37 * math.sin(math.tau * 118 * t) * math.exp(-54 * t))
-               * min(1, t * 2000))
+    make_game_shot()
     make_audio("splash", 0.36, lambda t: (0.15 * math.sin(math.tau * (200 * t + 750 * t * t))
                                             + noise.uniform(-0.27, 0.27)) * min(1, t * 95) * math.exp(-11 * t))
+
+
+def make_game_shot():
+    rng = random.Random(742)
+    body = 0
+    crack = 0
+
+    def sample(t):
+        nonlocal body, crack
+        noise = rng.uniform(-1, 1)
+        body += .095 * (noise - body)
+        crack += .43 * (noise - crack)
+        attack = (noise - crack) * .92 * math.exp(-143 * t)
+        punch = (.72 * body + .42 * math.sin(math.tau * (148 * t - 92 * t * t))) * math.exp(-64 * t)
+        echo = sum(gain * body * math.exp(-24 * (t - delay)) for delay, gain in ((.036, .38), (.079, .23), (.132, .13)) if t >= delay)
+        tail = min(1, max(0, (.28 - t) * 35))
+        return (attack + punch + echo) * min(1, t * 3000) * tail
+
+    make_audio('gunshot', .28, sample, peak=.92)
 
 
 if __name__ == "__main__":
@@ -1401,6 +1494,7 @@ if __name__ == "__main__":
     make_shot_flash().write("shot_flash", unlit=True)
     make_mission_ring().write("mission_ring", unlit=True)
     make_speedboat().write("dispatch_boat")
+    make_city_rabbit().write("city_rabbit", output=SCENE_MODELS)
     make_helicopter().write("dispatch_helicopter")
     make_rotor().write("helicopter_rotor")
     make_ripple().write("ripple", unlit=True)

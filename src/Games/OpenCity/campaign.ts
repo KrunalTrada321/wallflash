@@ -3,7 +3,7 @@ import ownedCars from './ownedCars.json';
 import highlands from './highlands.json';
 import expansion from './expansion.json';
 import {BIKES, isBike, type BikeId} from './bikes';
-import {isPlane, type PlaneId} from './airportDistrict';
+import {isPlane, PLANE_SPECS, type PlaneId} from './airportDistrict';
 
 export type Point = {x: number; z: number};
 export type Parking = Point & {yaw: number};
@@ -32,13 +32,13 @@ export const VEHICLES: Record<VehicleId, {name: string; mode: VehicleMode; price
   helicopter: {name: 'Harbor Helicopter', mode: 'air', price: 3200, speed: 31, unlock: 'rooftop'},
   taildragger: {name: 'Taildragger', mode: 'air', price: 0, speed: 53},
   passengerJet: {name: 'Passenger Jet', mode: 'air', price: 0, speed: 78},
+  privateJet: {name: 'Private Jet', mode: 'air', price: 0, speed: 65},
 };
 export function vehicleLength(id: VehicleId) {
   'worklet';
   if (id === 'touring' || id === 'pickup' || id === 'apex') return ownedCars[id].length;
   if (isBike(id)) return BIKES[id].length;
-  if (id === 'taildragger') return 7;
-  if (id === 'passengerJet') return 20;
+  if (isPlane(id)) return PLANE_SPECS[id].length;
   return 4.56;
 }
 

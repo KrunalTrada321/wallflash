@@ -57,7 +57,7 @@ import {defaultGraphics} from '../../Games/OpenCity/runtime';
 import {MAX_ENGINE_LEVEL} from '../../Games/OpenCity/simulation';
 import {HUD_WHITE, hudControls} from '../../Games/OpenCity/hudControls';
 import {OUTFIT_PREVIEWS, VEHICLE_PREVIEWS} from '../../Games/OpenCity/shopPreviews';
-import {isPlane} from '../../Games/OpenCity/airportDistrict';
+import {AIRPORT_PLANES, isPlane} from '../../Games/OpenCity/airportDistrict';
 
 const GameScene = memo(CityScene);
 const MINT = '#8ce9e3';
@@ -66,6 +66,7 @@ const WHITE = '#fff5fb';
 const PINK = '#ff9ecb';
 const GOLD = '#ffd58b';
 const WEAPON_ICON = {fists: 'hand-left', gun: 'locate'};
+const PLANE_LABELS = new Set(AIRPORT_PLANES.map(({vehicle}) => VEHICLES[vehicle].name));
 const SHOP_TABS = ['Earn coins', 'Cars', 'Bikes', 'Boats & aircraft', 'Outfits'] as const;
 const MALL_FLOORS = ['Shops', 'Food hall', 'Arcade', 'Sky lounge'];
 type ShopTab = typeof SHOP_TABS[number];
@@ -619,7 +620,7 @@ export default function OpenCityGame() {
   const harborStage = hud?.harborStage ?? loaded.progress.harborStage;
   const walking = hud?.walking !== false;
   const inside = hud?.insideMall === true || hud?.districtMallLevel != null;
-  const planePickup = hud?.vehicleLabel === VEHICLES.passengerJet.name || hud?.vehicleLabel === VEHICLES.taildragger.name;
+  const planePickup = hud !== null && PLANE_LABELS.has(hud.vehicleLabel);
   const objective = currentMission?.objectives[hud?.checkpoint ?? 0];
   const missionPins = useMemo(() => MISSION_IDS.map(id => {
     const job = CAMPAIGN[id];
@@ -723,14 +724,15 @@ export default function OpenCityGame() {
                 <Text style={styles.instrumentText}>Skyline Mall · {hud.districtMallLevel + 1} · {MALL_FLOORS[hud.districtMallLevel]}</Text>
               )}
               {steering && isBike(hud.vehicle) && <BikeHud speed={hud.speed} />}
-              {steering && !isBike(hud.vehicle) && (
-                <Pressable style={[hudControls.button, styles.speedometer]} accessibilityRole={currentVehicle.mode === 'road' ? 'button' : undefined}
-                  accessibilityLabel={currentVehicle.mode === 'road' ? `${kmh} kilometers per hour. Sound horn` : `${kmh} kilometers per hour`}
-                  onPress={currentVehicle.mode === 'road' ? () => emitCue('horn') : undefined}>
+              {steering && currentVehicle.mode === 'road' && !isBike(hud.vehicle) && (
+                <HudButton icon="volume-high-outline" label="Sound horn" onPress={() => emitCue('horn')} />
+              )}
+              {steering && currentVehicle.mode !== 'road' && (
+                <View style={[hudControls.button, styles.speedometer]} accessible accessibilityLabel={`${kmh} kilometers per hour`}>
                   <Text style={styles.speed}>{kmh}</Text>
                   <Text style={styles.speedUnits}>km/h</Text>
                   {currentVehicle.mode === 'air' && <Text style={styles.speedUnits}>{Math.round(hud.altitude)} m</Text>}
-                </Pressable>
+                </View>
               )}
               {steering && hud.canInteract && <HudButton icon={hud.exitRequested ? 'close' : 'exit-outline'}
                 label={hud.exitRequested ? 'Cancel exit' : 'Exit ' + hud.vehicleLabel}
@@ -758,7 +760,15 @@ export default function OpenCityGame() {
           </View>
           {hud.walking && !hud.swimming && !inside && (weapon !== 'fists' || hud.hit) && (
             <View pointerEvents="none" style={styles.reticle}>
-              <Ionicons name={hud.hit ? 'close' : 'add'} size={20} color={hud.knockdown ? MINT : hud.hit ? PINK : WHITE} />
+              {hud.hit ? <Ionicons name="close" size={20} color={hud.knockdown ? MINT : PINK} /> : (
+                <>
+                  <View style={[styles.reticleVertical, styles.reticleTop]} />
+                  <View style={[styles.reticleVertical, styles.reticleBottom]} />
+                  <View style={[styles.reticleHorizontal, styles.reticleLeft]} />
+                  <View style={[styles.reticleHorizontal, styles.reticleRight]} />
+                  <View style={styles.reticleDot} />
+                </>
+              )}
             </View>
           )}
           {hud.canInteract && !steering && (
@@ -1039,7 +1049,14 @@ const styles = StyleSheet.create({
   captionButton: {width: 58, height: 58, borderRadius: 29, gap: 2},
   primaryControl: {width: 70, height: 70, borderRadius: 35},
   buttonCaption: {fontSize: 10, fontWeight: '800', color: HUD_WHITE, textTransform: 'uppercase'},
-  reticle: {position: 'absolute', left: '50%', top: '50%', marginLeft: -10, marginTop: -10, opacity: 0.86},
+  reticle: {position: 'absolute', left: '50%', top: '50%', width: 20, height: 20, marginLeft: -10, marginTop: -10, opacity: 0.88},
+  reticleVertical: {position: 'absolute', left: 9, width: 2, height: 4, borderRadius: 1, backgroundColor: WHITE},
+  reticleHorizontal: {position: 'absolute', top: 9, width: 4, height: 2, borderRadius: 1, backgroundColor: WHITE},
+  reticleTop: {top: 1},
+  reticleBottom: {bottom: 1},
+  reticleLeft: {left: 1},
+  reticleRight: {right: 1},
+  reticleDot: {position: 'absolute', left: 9, top: 9, width: 2, height: 2, borderRadius: 1, backgroundColor: WHITE},
   vehicleAction: {position: 'absolute', bottom: 18, alignSelf: 'center'},
   planeAction: {bottom: 84},
   harborAction: {position: 'absolute', alignSelf: 'center', bottom: 76},

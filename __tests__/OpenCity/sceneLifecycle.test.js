@@ -1,4 +1,5 @@
 import React from 'react';
+import {Platform} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import CityScene from '../../src/Games/OpenCity/CityScene';
 import {OUTFITS} from '../../src/Games/OpenCity/outfits';
@@ -23,7 +24,7 @@ jest.mock('../../src/assets/game/open-city/scene/city_horse.glb', () => 15);
 jest.mock('../../src/assets/game/open-city/scene/city_rabbit.glb', () => 16);
 jest.mock('../../src/Games/OpenCity/CrowdModels', () => ({
   __esModule: true,
-  default: ({onAsset}) => {
+  default: function MockCrowdModels({onAsset}) {
     const {useEffect} = require('react');
     const asset = mockSceneAsset;
     useEffect(() => {
@@ -58,8 +59,8 @@ beforeEach(() => {
 jest.mock('react-native-filament', () => {
   const ReactModule = require('react');
   return {
-    FilamentScene: ({children, antiAliasing, dynamicResolutionOptions}) =>
-      ReactModule.createElement('NativeScene', {antiAliasing, dynamicResolutionOptions}, children),
+    FilamentScene: ({children, antiAliasing, dynamicResolutionOptions, postProcessing}) =>
+      ReactModule.createElement('NativeScene', {antiAliasing, dynamicResolutionOptions, postProcessing}, children),
     FilamentView: ({renderCallback}) => ReactModule.createElement('NativeSurface', {renderCallback}),
     Skybox: ({colorInHex}) => ReactModule.createElement('NativeSkybox', {colorInHex}),
     EnvironmentalLight: ({intensity}) => {
@@ -188,17 +189,18 @@ test('a car call stays queued under the wallet and dispatches once on resume', (
   const onHud = jest.fn();
   const idle = {value: 0};
   let tree;
-  act(() => { tree = renderer.create(<CityScene initialPickup={null} initialLocation={null}
-    resumeHarborStage="pickup" renderingEnabled onAssetsLoaded={noop} onHud={onHud}
+  const game = renderingEnabled => <CityScene initialPickup={null} initialLocation={null}
+    resumeHarborStage="pickup" renderingEnabled={renderingEnabled} onAssetsLoaded={noop} onHud={onHud}
     paused={paused} vehicleCommand={vehicleCommand} interaction={idle} harborInteraction={idle}
     jobCommand={{value: {serial: 0}}} availableJobs={{value: []}} engineLevel={idle}
     streetAction={{value: {id: 0}}} equippedWeapon={{value: 'fists'}} joystick={{value: {x: 0, y: 0}}}
     orbit={idle} pitch={idle} autoRun={idle} throttle={idle} brake={idle} steerLeft={idle} steerRight={idle}
-    climb={idle} nitroRequest={idle} descend={idle} trigger={{value: {id: 0, held: false}}} />); });
+    climb={idle} nitroRequest={idle} descend={idle} trigger={{value: {id: 0, held: false}}} />;
+  act(() => { tree = renderer.create(game(true)); });
   const initialize = mockWorkletEffect.mock.calls.find(([effect]) => effect.__closure.initialState)[0];
   const cleanup = initialize();
   try {
-    const {renderCallback} = tree.root.findByType('NativeSurface').props;
+    const renderCallback = frameInfo => tree.root.findByType('NativeSurface').props.renderCallback(frameInfo);
     const frame = {timeSinceLastFrame: 1 / 60};
     renderCallback(frame);
     onHud.mockClear();
@@ -207,6 +209,12 @@ test('a car call stays queued under the wallet and dispatches once on resume', (
     vehicleCommand.value = JSON.stringify({serial: 1, vehicle: 'touring', pad: -1});
     expect(renderCallback(frame)).toBe(false);
     expect(mockContext.choreographer.stop).not.toHaveBeenCalled();
+    expect(onHud).not.toHaveBeenCalled();
+
+    act(() => { tree.update(game(false)); });
+    act(() => { tree.update(game(true)); });
+    expect(renderCallback(frame)).toBeUndefined();
+    expect(renderCallback(frame)).toBe(false);
     expect(onHud).not.toHaveBeenCalled();
 
     paused.value = false;
@@ -269,4 +277,29 @@ test('waits for city models before opening the surface and keeps them mounted in
   expect(mockModelMounted).toHaveBeenCalledTimes(modelCount);
   act(() => { tree.unmount(); });
   expect(mockModelReleased).toHaveBeenCalledTimes(modelCount);
+});
+
+test('Android uses fixed resolution and bypasses post-processing in Performance mode', () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  const props = {
+    initialPickup: null, initialLocation: null, allowSavedVehicle: false,
+    resumeHarborStage: 'pickup', renderingEnabled: false,
+    onAssetsLoaded: jest.fn(), onHud: jest.fn(),
+  };
+  let tree;
+  try {
+    act(() => { tree = renderer.create(<CityScene {...props} performanceMode={false} />); });
+    expect(tree.root.findByType('NativeScene').props).toMatchObject({
+      dynamicResolutionOptions: {enabled: false}, postProcessing: true, antiAliasing: 'FXAA',
+    });
+
+    act(() => { tree.update(<CityScene {...props} performanceMode />); });
+    expect(tree.root.findByType('NativeScene').props).toMatchObject({
+      dynamicResolutionOptions: {enabled: false}, postProcessing: false, antiAliasing: 'none',
+    });
+    expect(mockModelReleased).not.toHaveBeenCalled();
+  } finally {
+    if (tree) act(() => { tree.unmount(); });
+    platform.restore();
+  }
 });

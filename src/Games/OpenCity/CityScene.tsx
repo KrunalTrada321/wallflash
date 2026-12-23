@@ -111,6 +111,7 @@ const BALANCED_RESOLUTION: DynamicResolutionOptions = {
 const PERFORMANCE_RESOLUTION: DynamicResolutionOptions = {
   ...BALANCED_RESOLUTION, minScale: [0.85, 0.85],
 };
+const FIXED_RESOLUTION: DynamicResolutionOptions = {enabled: false};
 let nextSceneId = 0;
 export const CITY_ASSET_COUNT = 24 + CROWD_MODEL_COUNT;
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
@@ -695,13 +696,14 @@ function SceneContent(props: SceneProps) {
     const localState = sceneStates().get(sceneId);
     if (!localState) return false;
     const {draw: previous, world, people, traffic} = localState;
-    if (clearSurface.value) {
-      renderer.setClearContent(true);
-      clearSurface.value = false;
-    }
     const aspect = view.getAspectRatio();
     if (!(aspect > 0)) {
       return false;
+    }
+    const newSurface = clearSurface.value;
+    if (newSurface) {
+      renderer.setClearContent(true);
+      clearSurface.value = false;
     }
     if (aspect !== previous.aspect) {
       camera.setLensProjection(previous.lens, aspect, 0.36, 620);
@@ -715,8 +717,8 @@ function SceneContent(props: SceneProps) {
       previous.handledAction = streetAction.value.id;
       previous.handledTrigger = trigger.value.id;
       previous.harborInteraction = harborInteraction.value;
-      // Retain the last frame under overlays. FilamentView owns the frame scheduler.
-      return false;
+      // Redraw the frozen scene once when the surface is replaced under an overlay.
+      return newSurface ? undefined : false;
     }
 
     const dt = frameDelta(timeSinceLastFrame, stopped || resetFrame.value);
@@ -1729,11 +1731,14 @@ function SceneContent(props: SceneProps) {
 
 export default function CityScene(props: SceneProps) {
   useCityPerformance(props.renderingEnabled);
+  const isAndroid = Platform.OS === 'android';
   const affectedDevice = Platform.OS === 'android' && Platform.constants.Model === 'RMX3782';
   const performanceMode = props.performanceMode || affectedDevice;
+  // Keep the Android render targets at a fixed size. Performance mode also bypasses post-processing.
+  const resolution = isAndroid ? FIXED_RESOLUTION : props.performanceMode ? PERFORMANCE_RESOLUTION : BALANCED_RESOLUTION;
   return (
-    <FilamentScene backend={affectedDevice ? 'vulkan' : undefined} shadowing={false} postProcessing
-      screenSpaceRefraction={false} dynamicResolutionOptions={performanceMode ? PERFORMANCE_RESOLUTION : BALANCED_RESOLUTION}
+    <FilamentScene backend={affectedDevice ? 'vulkan' : undefined} shadowing={false}
+      postProcessing={!isAndroid || !props.performanceMode} screenSpaceRefraction={false} dynamicResolutionOptions={resolution}
       antiAliasing={props.performanceMode ? 'none' : 'FXAA'}>
       <SceneContent {...props} performanceMode={performanceMode} />
     </FilamentScene>

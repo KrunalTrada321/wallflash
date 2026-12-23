@@ -15,8 +15,6 @@ test.each(AIRPORT_PLANES.map(plane => [plane.vehicle, plane]))('%s boards, takes
   for (let i = 0; i < 188; i += 1) stepWorld(world, 0, 0, 1, 0, 0, 0, false, 0, true);
   expect(world.altitude).toBeGreaterThan(1);
   expect(world.carZ).toBeGreaterThan(plane.z + 20);
-  interactWithVehicle(world, traffic);
-  expect(world.walking).toBe(false);
 
   for (let i = 0; i < 270; i += 1) stepWorld(world, 0, 0, 0, 1, 0, 0, false, 0, false, [], true);
   expect(world.altitude).toBeLessThan(0.48);
@@ -24,6 +22,33 @@ test.each(AIRPORT_PLANES.map(plane => [plane.vehicle, plane]))('%s boards, takes
   expect(onAirportRunway(world.carX, world.carZ)).toBe(true);
   interactWithVehicle(world, traffic);
   expect(world.walking).toBe(true);
+});
+
+describe.each(AIRPORT_PLANES.map(plane => [plane.vehicle, plane]))('%s exit', (_id, plane) => {
+  test.each([false, true])('exits immediately at speed (airborne: %s)', airborne => {
+    const world = createWorld();
+    const traffic = createTraffic();
+    Object.assign(world, {heroX: plane.x + 2.5, heroZ: plane.z});
+    interactWithVehicle(world, traffic);
+    expect(world.walking).toBe(false);
+
+    for (let i = 0; i < 188; i += 1) stepWorld(world, 0, 0, 1, 0, 0, 0, false, 0, airborne);
+    expect(world.speed).toBeGreaterThan(2.5);
+    expect(world.altitude > 1).toBe(airborne);
+    const aircraftX = world.carX;
+    const aircraftZ = world.carZ;
+
+    interactWithVehicle(world, traffic);
+    expect(world.walking).toBe(true);
+    expect(world.exitBlocked).toBe(false);
+    expect(world.speed).toBe(0);
+    expect(Math.hypot(world.heroX - aircraftX, world.heroZ - aircraftZ)).toBeCloseTo(1.9);
+    expect(world.verticalSpeed < 0).toBe(airborne);
+
+    for (let i = 0; i < 180; i += 1) stepWorld(world, 0, 0, 0, 0, 0, 0);
+    expect(world.lift).toBe(0);
+    expect(world.verticalSpeed).toBe(0);
+  });
 });
 
 test('the passenger jet boards from its nose or wing, including during an active job', () => {

@@ -8,8 +8,7 @@
     "lint": "eslint .",
     "start": "react-native start",
     "test": "jest",
-    "reverse": "adb reverse tcp:8081 tcp:8081",
-    "postinstall": "patch-package --error-on-fail"
+    "reverse": "adb reverse tcp:8081 tcp:8081"
   },
   "dependencies": {
     "@notifee/react-native": "^9.1.8",
@@ -39,7 +38,7 @@
     "react-native-create-thumbnail": "^2.1.1",
     "react-native-device-info": "^14.0.4",
     "react-native-fast-image": "^8.6.3",
-    "react-native-filament": "1.11.0",
+    "react-native-filament": "file:vendor/react-native-filament-1.11.0-wallflash.1.tgz",
     "react-native-flash-message": "^0.4.2",
     "react-native-fs": "^2.20.0",
     "react-native-game-engine": "^1.2.0",
@@ -64,7 +63,7 @@
     "react-native-vector-icons": "^10.2.0",
     "react-native-version-check": "^3.5.0",
     "react-native-video": "^6.16.1",
-    "react-native-worklets-core": "1.6.3",
+    "react-native-worklets-core": "file:vendor/react-native-worklets-core-1.6.3-wallflash.1.tgz",
     "rn-fetch-blob": "^0.12.0",
     "zustand": "5.1.1"
   },
@@ -86,7 +85,6 @@
     "babel-jest": "^29.6.3",
     "eslint": "^8.19.0",
     "jest": "^29.6.3",
-    "patch-package": "8.0.1",
     "prettier": "2.8.8",
     "react-test-renderer": "18.3.1",
     "typescript": "5.0.4"

@@ -738,8 +738,7 @@ export default function OpenCityGame() {
                 label={hud.exitRequested ? 'Cancel exit' : 'Exit ' + hud.vehicleLabel}
                 caption={hud.exitRequested ? 'Cancel' : 'Exit'} onPress={enterOrExit} />}
               {(hud.exitRequested || hud.exitBlocked) && (
-                <Text style={styles.instrumentText}>{hud.exitRequested ? 'Stopping…' :
-                  isPlane(hud.vehicle) ? 'Land on a runway and brake to exit' : 'Move to a clear spot to exit'}</Text>
+                <Text style={styles.instrumentText}>{hud.exitRequested ? 'Stopping…' : 'Move to a clear spot to exit'}</Text>
               )}
             </View>
             <View style={styles.mapControls} pointerEvents="box-none">

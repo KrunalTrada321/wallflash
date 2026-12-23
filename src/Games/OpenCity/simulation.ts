@@ -637,10 +637,6 @@ export function toggleVehicle(world: World) {
     return;
   }
   if (VEHICLES[world.vehicle].mode === 'air') {
-    if (isPlane(world.vehicle) && (world.altitude > 0.48 || Math.abs(world.speed) > 2.5)) {
-      world.exitBlocked = true;
-      return;
-    }
     exitVehicle(world);
     return;
   }
@@ -1148,7 +1144,6 @@ function flyPlane(world: World, takeoff: number, steer: number, gas: number, bra
   world.speed = inBounds && clear ? speed : 0;
   world.carYaw = yaw;
   world.roadPitch += (((climb && !grounded ? -0.18 : descend && !grounded ? 0.12 : 0) - world.roadPitch) * Math.min(1, dt * 5));
-  if (world.exitBlocked && grounded && world.speed < 2.5) world.exitBlocked = false;
 }
 
 function updateDistrictMall(world: World, forwardZ: number, dt: number) {

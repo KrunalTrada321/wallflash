@@ -44,7 +44,7 @@
     "react-native-game-engine": "^1.2.0",
     "react-native-gesture-handler": "^2.22.0",
     "react-native-google-mobile-ads": "^14.9.1",
-    "react-native-iap": "^13.0.4",
+    "react-native-iap": "file:vendor/react-native-iap-13.0.4-wallflash.1.tgz",
     "react-native-linear-gradient": "^2.8.3",
     "react-native-loader-kit": "^2.0.8",
     "react-native-mmkv": "3.3.3",

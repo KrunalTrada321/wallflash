@@ -38,6 +38,34 @@ subprojects {
     }
 }
 
+project(":react-native-filament") {
+    def cmakeStagingDirectory = file(".cxx")
+    tasks.configureEach { task ->
+        def configureTask = task.name =~ /^configureCMake(Debug|Release)\[([^\]]+)\]$/
+        if (configureTask.matches()) {
+            def variant = configureTask[0][1]
+            def abi = configureTask[0][2]
+            def variantDirectory = new File(cmakeStagingDirectory, variant)
+            doFirst {
+                // An IDE sync can cache a headers-only Prefab target for Worklets.
+                // Regenerate that target after Gradle has published the native library.
+                variantDirectory.listFiles()?.each { buildDirectory ->
+                    def prefabDirectory = new File(buildDirectory, "prefab/${abi}/prefab/lib")
+                    def workletsTarget = "cmake/react-native-worklets-core/react-native-worklets-coreConfig.cmake"
+                    def headersOnly = prefabDirectory.listFiles()?.any { architectureDirectory ->
+                        def config = new File(architectureDirectory, workletsTarget)
+                        config.isFile() && config.text.contains("react-native-worklets-core::rnworklets INTERFACE IMPORTED")
+                    }
+                    if (headersOnly) {
+                        def fingerprint = new File(buildDirectory, "${abi}/configure_fingerprint.bin")
+                        java.nio.file.Files.deleteIfExists(fingerprint.toPath())
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 
 apply plugin: "com.facebook.react.rootproject"

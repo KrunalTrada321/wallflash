@@ -296,7 +296,7 @@ function redStopGap(route: typeof routes[number], distance: number, time: number
   return gap;
 }
 const PARKED_CARS = [
-  {x: -24, z: 57.8, yaw: Math.PI / 2}, {x: 67.8, z: 22, yaw: 0},
+  {x: -285, z: 112.8, yaw: Math.PI / 2}, {x: 67.8, z: 22, yaw: 0},
 ];
 export const TRAFFIC_COUNT = supercars.length;
 const DRIVING_COUNT = TRAFFIC_COUNT - PARKED_CARS.length;
@@ -304,15 +304,12 @@ export const PUBLIC_HELICOPTER_INDEX = TRAFFIC_COUNT;
 export const FIRST_PUBLIC_BIKE_INDEX = PUBLIC_HELICOPTER_INDEX + 1;
 export const FIRST_PUBLIC_PLANE_INDEX = FIRST_PUBLIC_BIKE_INDEX + bikeTraffic.length;
 export const TRAFFIC_ENTITY_COUNT = FIRST_PUBLIC_PLANE_INDEX + AIRPORT_PLANES.length;
-// Short inner loops carry most of the cars. The perimeter and depot loops
-// get a single car each, leaving longer gaps between vehicles.
-const CAR_ROUTES = [0, 1, 2, 0, 5, 1, 0, 3, 5, 0, 1, 4, 5, 0, 3, 1, 5, 0];
+// Keep the shorter Marina and Market loops light and put more cars on the outer loops.
+const CAR_ROUTES = [0, 1, 2, 4, 5, 3, 2, 3, 5, 4, 1, 4, 5, 0, 3, 2, 2, 4];
 const carStarts = CAR_ROUTES.map((route, index) => {
   const count = CAR_ROUTES.filter(other => other === route).length;
   const slot = CAR_ROUTES.slice(0, index).filter(other => other === route).length;
-  // Pair cars on busy loops so the same street sees bursts and breaks.
-  const spacing = routes[route].distance / Math.ceil(count / 2);
-  return 48 + Math.floor(slot / 2) * spacing + (slot % 2) * 24;
+  return 48 + slot * routes[route].distance / count;
 });
 
 function trafficPose(route: typeof routes[number], distance: number) {

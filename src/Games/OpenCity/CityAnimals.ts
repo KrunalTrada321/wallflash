@@ -7,7 +7,7 @@ const HORSE = require('../../assets/game/open-city/scene/city_horse.glb');
 const RABBIT = require('../../assets/game/open-city/scene/city_rabbit.glb');
 
 export const ANIMAL_ROUTES = [
-  {x: -35, z: 69, width: 3.6, depth: 1.1, pace: .40, phase: .7, hops: false},
+  {x: -96, z: 199, width: 3.6, depth: 1.1, pace: .40, phase: .7, hops: false},
   {x: -105, z: 10, width: 2.8, depth: .75, pace: .37, phase: 1.9, hops: false},
   {x: -533, z: -29, width: 6, depth: 2.6, pace: .24, phase: 2.5, hops: false},
   {x: 38, z: 32, width: 3, depth: 1.7, pace: .29, phase: .1, hops: true},

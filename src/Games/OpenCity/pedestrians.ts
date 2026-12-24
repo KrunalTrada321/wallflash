@@ -8,7 +8,7 @@ const districts = [...city.districts,
   {name: 'Cedar Loop', minX: -544, maxX: -513, minZ: -39, maxZ: -12},
   {name: 'Eastbreak Island', minX: 280, maxX: 319, minZ: 135, maxZ: 171}];
 const districtPopulation: Record<string, number> = {
-  'Marina Row': 8,
+  'Marina Row': 3,
   'Harbor Park': 8,
   'West Market': 7,
   'Skyline Mall': 8,
@@ -17,9 +17,9 @@ const districtPopulation: Record<string, number> = {
   'Cypress Row': 3,
   Breakwater: 3,
   Railyard: 2,
-  'West Depot': 3,
-  'North Harbor': 2,
-  Hillview: 2,
+  'West Depot': 4,
+  'North Harbor': 4,
+  Hillview: 4,
 };
 const districtRoutes = Array.from({length: 8}, (_, lane) => districts.flatMap(district => {
   const count = districtPopulation[district.name] ?? 3;
@@ -27,10 +27,10 @@ const districtRoutes = Array.from({length: 8}, (_, lane) => districts.flatMap(di
 })).flat();
 const DISTRICT_PEDESTRIANS = districtRoutes.length;
 const TALK_SPOTS = [
-  {x: -35, z: 61, count: 3}, {x: -51, z: 47, count: 3}, {x: 77, z: 48, count: 3},
+  {x: -224, z: -82, count: 3}, {x: -302, z: 65, count: 3}, {x: 77, z: 48, count: 3},
   {x: 33, z: 34, count: 3}, {x: -157, z: 33, count: 3}, {x: -108, z: -5, count: 3},
   {x: 35, z: -43, count: 3}, {x: -306, z: -113, count: 3}, {x: 26, z: 84, count: 3},
-  {x: -42, z: 70, count: 4}, {x: -18, z: 49, count: 3}, {x: -59, z: 45, count: 3},
+  {x: -42, z: 70, count: 4}, {x: 34, z: -207, count: 3}, {x: -95, z: 185, count: 3},
   {x: -589, z: 57, count: 4}, {x: -629, z: 48, count: 4}, {x: -739, z: 11, count: 3},
 ];
 const CHAT_START = DISTRICT_PEDESTRIANS + LANDMARK_PEDESTRIANS;

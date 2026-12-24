@@ -22,7 +22,7 @@ import {
   purchaseOutfit, readProgress, saveProgress, watchProgress,
 } from '../../src/Games/OpenCity/progress';
 
-import {createPeople, updatePerson} from '../../src/Games/OpenCity/streetLife';
+import {createPeople, createTraffic, updatePerson} from '../../src/Games/OpenCity/streetLife';
 import {findStreetRoute, LANDMARKS} from '../../src/Games/OpenCity/navigation';
 import highlands from '../../src/Games/OpenCity/highlands.json';
 import expansion from '../../src/Games/OpenCity/expansion.json';
@@ -56,6 +56,15 @@ test('older saves keep their coin balance and receive the original outfit', () =
   });
 });
 const location = {x: -24, z: 57.8, yaw: 0, walking: true, vehicle: 'ferrari', altitude: 0};
+
+test.each([null, location])('keeps Marina Row traffic light at entry (saved location: %j)', saved => {
+  const world = createWorld();
+  if (saved) expect(restoreLocation(world, saved, false)).toBe(true);
+  const distanceToPlayer = ({x, z}) => Math.hypot(x - world.heroX, z - world.heroZ);
+
+  expect(createPeople().filter(person => distanceToPlayer(person) < 51).length).toBeLessThanOrEqual(14);
+  expect(createTraffic().filter(vehicle => distanceToPlayer(vehicle) < 45).length).toBeLessThanOrEqual(3);
+});
 
 test.each(['Foundry Row', 'Cypress Row', 'Breakwater', 'Railyard', 'West Depot', 'North Harbor', 'Hillview'])(
   '%s has pedestrians on walkable land', name => {

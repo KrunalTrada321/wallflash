@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">WallFlash</string>
     <string name="video_wallpaper_name">WallFlash Video Wallpaper</string>
+    <string name="parallax_wallpaper_name">WallFlash 3D Wallpaper</string>
 </resources>

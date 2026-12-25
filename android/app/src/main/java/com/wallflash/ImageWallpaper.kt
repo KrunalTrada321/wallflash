@@ -44,18 +44,23 @@ internal fun createPortraitWallpaper(context: Context, file: File): Bitmap {
     }
 }
 
-private fun decodeWallpaper(file: File): Bitmap {
+internal fun decodeWallpaper(
+    file: File,
+    pixelLimit: Long = 16_000_000L,
+    maxDimension: Int = Int.MAX_VALUE,
+): Bitmap {
+    fun sampleSize(width: Int, height: Int) = wallpaperSampleSize(width, height, pixelLimit, maxDimension)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.setTargetSampleSize(wallpaperSampleSize(info.size.width, info.size.height))
+            decoder.setTargetSampleSize(sampleSize(info.size.width, info.size.height))
         }
     }
 
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, options)
     options.inJustDecodeBounds = false
-    options.inSampleSize = wallpaperSampleSize(options.outWidth, options.outHeight)
+    options.inSampleSize = sampleSize(options.outWidth, options.outHeight)
     val bitmap = BitmapFactory.decodeFile(file.path, options)
         ?: throw IOException("The selected image could not be read.")
 
@@ -86,9 +91,11 @@ private fun decodeWallpaper(file: File): Bitmap {
     }
 }
 
-private fun wallpaperSampleSize(width: Int, height: Int): Int {
+private fun wallpaperSampleSize(width: Int, height: Int, pixelLimit: Long, maxDimension: Int): Int {
     var sampleSize = 1
-    while ((width / sampleSize).toLong() * (height / sampleSize) > 16_000_000L) {
+    while (maxOf(width, height) / sampleSize > maxDimension ||
+        (width / sampleSize).toLong() * (height / sampleSize) > pixelLimit
+    ) {
         sampleSize *= 2
     }
     return sampleSize

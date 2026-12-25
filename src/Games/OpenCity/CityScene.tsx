@@ -1187,7 +1187,7 @@ function SceneContent(props: SceneProps) {
           const changed = switchedDetail || !previous.trafficVisible[index] || previous.trafficRenderX[index] !== x ||
             previous.trafficRenderZ[index] !== z || previous.trafficRenderYaw[index] !== movingCar.yaw ||
             (rider && previous.trafficRenderLean[index] !== lean) ||
-            trainer && previous.trainerAltitude !== height;
+            publicPlane || trainer && previous.trainerAltitude !== height;
           if (changed) {
             if (switchedDetail && distantEntity) {
               transformManager.setEntityPosition(useLowDetail ? entity : distantEntity, [0, -120, 0], false);

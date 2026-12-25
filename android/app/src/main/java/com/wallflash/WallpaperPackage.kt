@@ -10,5 +10,5 @@ class WallpaperPackage : ReactPackage {
         listOf(WallpaperModule(context))
 
     override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> =
-        emptyList()
+        listOf(ParallaxPreviewManager())
 }

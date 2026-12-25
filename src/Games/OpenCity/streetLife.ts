@@ -378,6 +378,31 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
   const localRoutes = runtime.openCityTrafficRoutes ??= JSON.parse(trafficRoutesJson) as typeof routes;
   for (let index = 0; index < traffic.length; index += 1) {
     const car = traffic[index];
+    if (index >= FIRST_PUBLIC_PLANE_INDEX && car.state !== 'claimed') {
+      const slot = index - FIRST_PUBLIC_PLANE_INDEX;
+      const home = AIRPORT_PLANES[slot];
+      const duration = 32;
+      const window = (time + slot * 42) % 126;
+      if (car.state === 'parked' && time > 12 && window < 1 &&
+        Math.hypot(playerX - home.x, playerZ - home.z) > 30 &&
+        Math.hypot(car.x - home.x, car.z - home.z) < 1) {
+        car.state = 'moving';
+        car.distance = 0;
+      }
+      if (car.state === 'moving') {
+        car.distance = Math.min(duration, car.distance + dt);
+        const phase = car.distance / duration * Math.PI * 2;
+        const side = slot === 1 ? 1 : -1;
+        car.x = home.x + side * (1 - Math.cos(phase)) * 29;
+        car.z = home.z + Math.sin(phase) * 82;
+        car.yaw = Math.atan2(side * 29 * Math.sin(phase), 82 * Math.cos(phase));
+        car.altitude = (1 - Math.cos(phase)) * (26 + slot * 6);
+        if (car.distance === duration) {
+          Object.assign(car, {x: home.x, z: home.z, yaw: home.yaw, altitude: 0, state: 'parked'});
+        }
+        continue;
+      }
+    }
     if (index === PUBLIC_HELICOPTER_INDEX && car.state === 'parked' && (car.altitude ?? 0) > 0) {
       car.altitude = settleAircraft(car.x, car.z, car.altitude!, dt);
     }
@@ -428,7 +453,8 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
       if (ahead > 0 && Math.abs(px * fz - pz * fx) < 1.6) clearance = Math.min(clearance, ahead);
     }
     for (let obstacle = -2; obstacle < traffic.length; obstacle += 1) {
-      if (obstacle === index || obstacle >= 0 && traffic[obstacle].state === 'claimed') continue;
+      if (obstacle === index || obstacle >= 0 &&
+        (traffic[obstacle].state === 'claimed' || (traffic[obstacle].altitude ?? 0) > 3)) continue;
       const x = (obstacle === -2 ? playerX : obstacle === -1 ? parkedX : traffic[obstacle].x) - car.x;
       const z = (obstacle === -2 ? playerZ : obstacle === -1 ? parkedZ : traffic[obstacle].z) - car.z;
       // An obstacle outside this box cannot be within 11 m ahead and 2.1 m across.

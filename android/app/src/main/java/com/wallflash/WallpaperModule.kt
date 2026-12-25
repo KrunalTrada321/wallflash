@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.WallpaperManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Rect
 import com.facebook.react.bridge.BaseActivityEventListener
 import com.facebook.react.bridge.Promise
@@ -74,6 +75,41 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun prepareParallaxImage(source: String, promise: Promise) {
+        worker.execute {
+            var input: File? = null
+            var output: File? = null
+            try {
+                val imageFile = File.createTempFile("wallpaper-source-", null, context.cacheDir)
+                input = imageFile
+                copyWallpaperSource(context.contentResolver, source, imageFile)
+                val preview = File.createTempFile("wallpaper-3d-", ".png", context.cacheDir)
+                output = preview
+                val bitmap = decodeWallpaper(imageFile, pixelLimit = 4_000_000L, maxDimension = 3072)
+                try {
+                    val written = preview.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    check(written) {
+                        "Could not prepare the 3D image."
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+                promise.resolve(preview.absolutePath)
+            } catch (error: Exception) {
+                output?.delete()
+                promise.reject("PARALLAX_PREPARATION_FAILED", error.message, error)
+            } finally {
+                input?.delete()
+            }
+        }
+    }
+
+    @ReactMethod
+    fun setParallaxWallpaper(path: String, promise: Promise) {
+        startLiveWallpaper(path, promise, parallax = true)
+    }
+
+    @ReactMethod
     fun setVideoWallpaper(source: String, promise: Promise) {
         startLiveWallpaper(source, promise)
     }
@@ -83,7 +119,7 @@ class WallpaperModule(private val context: ReactApplicationContext) :
         startLiveWallpaper(null, promise)
     }
 
-    private fun startLiveWallpaper(source: String?, promise: Promise) {
+    private fun startLiveWallpaper(source: String?, promise: Promise, parallax: Boolean = false) {
         UiThreadUtil.runOnUiThread {
             if (liveWallpaperPromise != null) {
                 promise.reject("WALLPAPER_BUSY", "A live wallpaper preview is already in progress.")
@@ -99,6 +135,7 @@ class WallpaperModule(private val context: ReactApplicationContext) :
                     ?: throw IllegalStateException("Open WallFlash to set a live wallpaper.")
                 val intent = Intent(activity, VideoWallpaperActivity::class.java).apply {
                     putExtra(VideoWallpaperActivity.SOURCE, source)
+                    putExtra(VideoWallpaperActivity.PARALLAX, parallax)
                 }
                 activity.startActivityForResult(intent, LIVE_WALLPAPER_REQUEST)
             } catch (error: Exception) {

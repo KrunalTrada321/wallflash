@@ -5,7 +5,7 @@ import expansion from './expansion.json';
 import {BIKES, isBike} from './bikes';
 import type {SavedLocation} from './progress';
 import {AIR_PADS, CAMPAIGN, isIsland, LANDING_PADS, VEHICLES, WATER_DOCKS, vehicleLength, type MissionId, type Parking, type VehicleId} from './campaign';
-import {airport, districtMall, districtMallWall, insideDistrictMall, isPlane, onAirportRunway, PLANE_SPECS} from './airportDistrict';
+import {districtMall, districtMallWall, insideDistrictMall, isPlane, onAirportRunway, PLANE_SPECS} from './airportDistrict';
 
 export const DELIVERY_SECONDS = 90;
 export const SIMULATION_STEP = 1 / 60;
@@ -274,14 +274,13 @@ export function groundHeight(x: number, z: number) {
   return baseGroundHeight(x, z) + stuntHeight(x, z);
 }
 
-export type TrafficPosition = {x: number; z: number; yaw?: number; length?: number; state?: 'moving' | 'parked' | 'claimed'};
+export type TrafficPosition = {x: number; z: number; yaw?: number; length?: number; altitude?: number; state?: 'moving' | 'parked' | 'claimed'};
 type PersonPosition = {x: number; z: number; health: number; child?: boolean;
   impact?: {time: number; x: number; z: number; lift: number; rise: number}};
 
 export type TrafficCar = TrafficPosition & {
   yaw: number;
   speed: number;
-  altitude?: number;
   vehicle: VehicleId;
   name: string;
   state: 'moving' | 'parked' | 'claimed';
@@ -304,7 +303,7 @@ function carFits(x: number, z: number, yaw: number, traffic: readonly TrafficPos
   for (let index = -1; index < traffic.length; index += 1) {
     const car = index < 0 ? parked : traffic[index];
     if (!car) continue;
-    if (car.state === 'claimed') continue;
+    if (car.state === 'claimed' || (car.altitude ?? 0) > 3) continue;
     const xx = x - car.x;
     const zz = z - car.z;
     if (Math.abs(xx) > 2.2 + endOffset || Math.abs(zz) > 2.2 + endOffset) continue;
@@ -343,7 +342,7 @@ export function pointClearOfVehicles(x: number, z: number, oldX: number, oldZ: n
   'worklet';
   for (let i = -1; i < traffic.length; i += 1) {
     const car = i < 0 ? personal : traffic[i];
-    if (!car || car.state === 'claimed') continue;
+    if (!car || car.state === 'claimed' || (car.altitude ?? 0) > 3) continue;
     const dx = x - car.x; const dz = z - car.z;
     const halfLength = (car.length ?? 4.56) / 2 + 0.35;
     if (Math.abs(dx) > halfLength + 1.5 || Math.abs(dz) > halfLength + 1.5) continue;
@@ -527,7 +526,8 @@ export function vehicleAtDoor(world: World, traffic: readonly TrafficCar[]) {
     const car = index === -3 ? personal : traffic[index];
     if (!car) continue;
     const plane = isPlane(car.vehicle);
-    if (index >= 0 && ((!plane && world.mission === 'running') || traffic[index].state === 'claimed' || traffic[index].speed > 2.3)) continue;
+    if (index >= 0 && ((!plane && world.mission === 'running') || traffic[index].state === 'claimed' ||
+      (plane && traffic[index].state === 'moving') || traffic[index].speed > 2.3)) continue;
     const dx = world.heroX - car.x;
     const dz = world.heroZ - car.z;
     const along = Math.sin(car.yaw) * dx + Math.cos(car.yaw) * dz;
@@ -1122,26 +1122,30 @@ function flyPlane(world: World, takeoff: number, steer: number, gas: number, bra
   const speed = approach(world.speed, brake > 0.05 ? (airborne ? takeoff * 0.85 : 0) : target,
     dt * (brake > 0.05 ? 22 : world.vehicle === 'passengerJet' ? 12 : 14));
   world.steering += (steer - world.steering) * (1 - Math.exp(-6 * dt));
-  const yaw = world.carYaw - world.steering * (airborne ? 0.75 : 0.95 * Math.min(1, speed / 4)) * dt;
+  const yaw = world.carYaw - world.steering * (airborne ? 0.75 : 0.85 + 0.3 * Math.min(1, speed / 4)) * dt;
   const x = world.carX + Math.sin(yaw) * speed * dt;
   const z = world.carZ + Math.cos(yaw) * speed * dt;
   const onRunway = onAirportRunway(x, z);
-  if (climb && (airborne || onRunway && speed >= takeoff)) world.altitude = Math.min(120, world.altitude + 9.5 * dt);
+  const taxiClear = cameraClearance(x, Math.max(0.18, groundHeight(world.carX, world.carZ)) + 0.9, z);
+  const shortField = !onRunway || !taxiClear;
+  const lifting = climb && brake <= 0.05 && (airborne || speed >= takeoff || shortField && gas >= 0.7);
+  if (lifting) world.altitude = Math.min(120, world.altitude + 9.5 * dt);
   if (descend && airborne) world.altitude = Math.max(onRunway ? 0 : Math.min(5.5, world.altitude), world.altitude - 7 * dt);
   const oldGround = Math.max(0.18, groundHeight(world.carX, world.carZ));
   const nextGround = Math.max(0.18, groundHeight(x, z));
   const height = oldGround + world.altitude;
   const grounded = world.altitude <= 0.18;
-  const airportGround = x > airport.west && x < airport.east && z > airport.north && z < airport.south;
   const inBounds = x > expansion.westLimit + 2 && x < expansion.eastLimit - 2 && z > northEdge(x) + 2 && z < city.bounds.south - 2;
   const aboveMall = !insideDistrictMall(x, z) || height > districtMall.floorHeight * districtMall.floors + 1;
-  const clear = grounded ? airportGround : aboveMall && height > nextGround + 0.1 && cameraClearance(x, height + 1, z);
+  const clear = grounded
+    ? Math.abs(nextGround - oldGround) < 0.55 && taxiClear
+    : aboveMall && height > nextGround + 0.1 && cameraClearance(x, height + 1, z);
   if (inBounds && clear) {
     world.carX = x;
     world.carZ = z;
     if (!grounded) world.altitude = Math.max(0.2, height - nextGround);
   }
-  world.speed = inBounds && clear ? speed : 0;
+  world.speed = inBounds && clear ? speed : lifting ? Math.max(speed, takeoff * 0.6) : 0;
   world.carYaw = yaw;
   world.roadPitch += (((climb && !grounded ? -0.18 : descend && !grounded ? 0.12 : 0) - world.roadPitch) * Math.min(1, dt * 5));
 }

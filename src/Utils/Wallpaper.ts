@@ -5,6 +5,8 @@ export type WallpaperTarget = "home" | "lock" | "both";
 
 type AndroidWallpaper = {
   setImageWallpaper(source: string, target: WallpaperTarget): Promise<void>;
+  prepareParallaxImage(source: string): Promise<string>;
+  setParallaxWallpaper(path: string): Promise<boolean>;
   setVideoWallpaper(source: string): Promise<boolean>;
   pickVideoWallpaper(): Promise<boolean>;
 };

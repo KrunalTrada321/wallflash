@@ -18,7 +18,10 @@ import java.io.IOException
 import java.util.concurrent.Executors
 
 class VideoWallpaperActivity : Activity() {
-    private val files by lazy { VideoWallpaperFiles(this) }
+    private val kind by lazy {
+        if (intent.getBooleanExtra(PARALLAX, false)) LiveWallpaperKind.PARALLAX else LiveWallpaperKind.VIDEO
+    }
+    private val files by lazy { LiveWallpaperFiles(this, kind) }
     private var preparingSource: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -29,7 +32,7 @@ class VideoWallpaperActivity : Activity() {
 
         // A restored activity can receive the picker result before React Native has started.
         if (savedInstanceState != null) {
-            savedInstanceState.getString(SOURCE)?.let(::prepareVideo)
+            savedInstanceState.getString(SOURCE)?.let(::prepareMedia)
         } else {
             val source = intent.getStringExtra(SOURCE)
             if (source == null) {
@@ -43,7 +46,7 @@ class VideoWallpaperActivity : Activity() {
                     showError("Could not open the Android file picker.")
                 }
             } else {
-                prepareVideo(source)
+                prepareMedia(source)
             }
         }
     }
@@ -59,7 +62,7 @@ class VideoWallpaperActivity : Activity() {
             PICK_VIDEO -> {
                 val uri = data?.data
                 if (resultCode == RESULT_OK && uri != null) {
-                    prepareVideo(uri.toString())
+                    prepareMedia(uri.toString())
                 } else {
                     finish()
                 }
@@ -70,39 +73,39 @@ class VideoWallpaperActivity : Activity() {
                     setResult(if (applied) RESULT_OK else RESULT_CANCELED)
                     finish()
                 } catch (error: IOException) {
-                    showError(error.message ?: "Could not save the selected wallpaper video.")
+                    showError(error.message ?: "Could not save the selected live wallpaper.")
                 }
             }
         }
     }
 
-    private fun prepareVideo(source: String) {
+    private fun prepareMedia(source: String) {
         preparingSource = source
         val app = applicationContext
         worker.execute {
             var temporaryFile: File? = null
             try {
-                val video = File.createTempFile("wallpaper-video-", null, app.cacheDir)
-                temporaryFile = video
-                copyWallpaperSource(app.contentResolver, source, video)
-                checkVideo(video)
-                runOnUiThread { showPreview(video) }
+                val file = File.createTempFile("wallpaper-${kind.fileTag}-", null, app.filesDir)
+                temporaryFile = file
+                copyWallpaperSource(app.contentResolver, source, file)
+                if (kind == LiveWallpaperKind.VIDEO) checkVideo(file)
+                runOnUiThread { showPreview(file) }
             } catch (error: Exception) {
                 temporaryFile?.delete()
-                runOnUiThread { showError(error.message ?: "Could not prepare the wallpaper video.") }
+                runOnUiThread { showError(error.message ?: "Could not prepare the live wallpaper.") }
             }
         }
     }
 
-    private fun showPreview(video: File) {
+    private fun showPreview(file: File) {
         try {
             if (isFinishing || isDestroyed) return
-            files.stagePreview(video)
+            files.stagePreview(file)
             preparingSource = null
             val preview = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
                 putExtra(
                     WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                    ComponentName(this@VideoWallpaperActivity, VideoWallpaperService::class.java),
+                    ComponentName(this@VideoWallpaperActivity, kind.service),
                 )
             }
             startActivityForResult(preview, PREVIEW_WALLPAPER)
@@ -110,7 +113,7 @@ class VideoWallpaperActivity : Activity() {
             files.discardPreview()
             showError("Could not open the Android live wallpaper preview.")
         } finally {
-            video.delete()
+            file.delete()
         }
     }
 
@@ -145,6 +148,7 @@ class VideoWallpaperActivity : Activity() {
 
     companion object {
         const val SOURCE = "wallflash.wallpaper.source"
+        const val PARALLAX = "wallflash.wallpaper.parallax"
         private const val PICK_VIDEO = 1
         private const val PREVIEW_WALLPAPER = 2
         private val worker = Executors.newSingleThreadExecutor()

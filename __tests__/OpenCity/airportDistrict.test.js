@@ -1,6 +1,32 @@
 import {AIRPORT_PLANES, districtMall, insideDistrictMall, onAirportRunway} from '../../src/Games/OpenCity/airportDistrict';
 import {createWorld, galleriaActivity, interactWithVehicle, restoreLocation, stepWorld, vehicleAtDoor} from '../../src/Games/OpenCity/simulation';
-import {createTraffic} from '../../src/Games/OpenCity/streetLife';
+import {createTraffic, updateTraffic} from '../../src/Games/OpenCity/streetLife';
+
+test('a stopped plane can turn and take off away from a marked runway', () => {
+  const plane = AIRPORT_PLANES[0];
+  const world = createWorld();
+  const traffic = createTraffic();
+  Object.assign(world, {heroX: plane.x + 2.5, heroZ: plane.z});
+  interactWithVehicle(world, traffic);
+  Object.assign(world, {carX: -840, carZ: -87, speed: 0});
+  const heading = world.carYaw;
+  for (let i = 0; i < 30; i += 1) stepWorld(world, 0, 0, 0, 0, 0, 0, false, 1);
+  expect(world.carYaw).not.toBe(heading);
+  expect(world.speed).toBe(0);
+  for (let i = 0; i < 50; i += 1) stepWorld(world, 0, 0, 1, 0, 0, 0, false, 0, true);
+  expect(world.altitude).toBeGreaterThan(2);
+});
+
+test('an unclaimed airport plane flies a circuit and returns to its stand', () => {
+  const traffic = createTraffic();
+  const home = AIRPORT_PLANES[2];
+  const plane = traffic.find(vehicle => vehicle.vehicle === home.vehicle);
+  for (let i = 0; i < 240; i += 1) updateTraffic(traffic, .05, -740, 0, -740, 0, true, undefined, [], 42 + i * .05);
+  expect(plane.state).toBe('moving');
+  expect(plane.altitude).toBeGreaterThan(10);
+  for (let i = 240; i < 660; i += 1) updateTraffic(traffic, .05, -740, 0, -740, 0, true, undefined, [], 42 + i * .05);
+  expect(plane).toMatchObject({state: 'parked', x: home.x, z: home.z, altitude: 0});
+});
 
 test.each(AIRPORT_PLANES.map(plane => [plane.vehicle, plane]))('%s boards, takes off, lands, and exits on the runway', (id, plane) => {
   const world = createWorld();

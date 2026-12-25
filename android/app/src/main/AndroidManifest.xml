@@ -56,6 +56,19 @@
             android:resource="@xml/video_wallpaper" />
       </service>
 
+      <service
+        android:name=".ParallaxWallpaperService"
+        android:label="@string/parallax_wallpaper_name"
+        android:permission="android.permission.BIND_WALLPAPER"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.service.wallpaper.WallpaperService" />
+        </intent-filter>
+        <meta-data
+            android:name="android.service.wallpaper"
+            android:resource="@xml/parallax_wallpaper" />
+      </service>
+
       <activity
         android:name=".VideoWallpaperActivity"
         android:exported="false" />

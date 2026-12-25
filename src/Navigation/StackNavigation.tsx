@@ -32,6 +32,13 @@ const StackNav = () => (
         <Stack.Screen name="TwinsConnect" component={TwinsConnect} options={{ animation: 'fade' }} />
         {Platform.OS === 'android' && (
             <Stack.Screen
+                name="JungleRunGame"
+                getComponent={() => require('../Screens/games/JungleRunGame').default}
+                options={{ animation: 'fade', orientation: 'portrait', gestureEnabled: false, contentStyle: { backgroundColor: '#102a21' } }}
+            />
+        )}
+        {Platform.OS === 'android' && (
+            <Stack.Screen
                 name="OpenCityGame"
                 getComponent={() => require('../Screens/games/OpenCityGame').default}
                 options={{ animation: 'none', gestureEnabled: false, contentStyle: { backgroundColor: '#132023' } }}

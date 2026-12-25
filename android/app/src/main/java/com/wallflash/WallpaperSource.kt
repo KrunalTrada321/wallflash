@@ -25,7 +25,7 @@ internal fun copyWallpaperSource(resolver: ContentResolver, source: String, dest
                 connection.disconnect()
             }
         }
-        "content", "file", null -> {
+        "content", "file", "android.resource", null -> {
             val fileUri = if (uri.scheme == null) Uri.fromFile(File(source)) else uri
             val input = resolver.openInputStream(fileUri)
                 ?: throw IOException("Could not open the selected file.")

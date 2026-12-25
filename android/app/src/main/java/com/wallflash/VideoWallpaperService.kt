@@ -13,7 +13,7 @@ class VideoWallpaperService : WallpaperService() {
     override fun onCreateEngine(): Engine = VideoEngine()
 
     private inner class VideoEngine : Engine() {
-        private val files = VideoWallpaperFiles(this@VideoWallpaperService)
+        private val files = LiveWallpaperFiles(this@VideoWallpaperService, LiveWallpaperKind.VIDEO)
         private val renderThread = HandlerThread("WallFlash wallpaper").apply { start() }
         private val playback = Handler(renderThread.looper)
         private var outputSurface: Surface? = null
@@ -37,7 +37,7 @@ class VideoWallpaperService : WallpaperService() {
             }
         }
         private val videoChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == VideoWallpaperFiles.ACTIVE_VIDEO && !isPreview) {
+            if (key == files.activeKey && !isPreview) {
                 playback.post { updatePlayback() }
             }
         }
@@ -93,13 +93,13 @@ class VideoWallpaperService : WallpaperService() {
             if (!surface.isValid) return
 
             val file = try {
-                files.videoForPlayback(isPreview)
+                files.fileForRendering(isPreview)
             } catch (error: Exception) {
                 Log.w("VideoWallpaper", "Could not load the selected wallpaper video", error)
                 return
             }
             if (!isPreview) {
-                val activeRevision = files.preferences.getString(VideoWallpaperFiles.ACTIVE_VIDEO, null)
+                val activeRevision = files.preferences.getString(files.activeKey, null)
                 if (activeRevision != revision) {
                     releasePlayer()
                     directPlayback = false

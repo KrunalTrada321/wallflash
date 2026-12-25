@@ -4,6 +4,9 @@
   "openCity": {
     "rewardedAdUnitId": "ca-app-pub-7105708210867722/6181117151"
   },
+  "jungleRun": {
+    "rewardedAdUnitId": ""
+  },
   "react-native-google-mobile-ads": {
   "android_app_id": "ca-app-pub-7105708210867722~4144239072"
 }

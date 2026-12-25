@@ -1,0 +1,117 @@
+[
+  {
+    "file": "rainforest.glb",
+    "bytes": 3956600,
+    "triangles": 52752,
+    "primitives": 10
+  },
+  {
+    "file": "rainforest-distance.glb",
+    "bytes": 1288460,
+    "triangles": 15833,
+    "primitives": 10
+  },
+  {
+    "file": "river-water.glb",
+    "bytes": 203104,
+    "triangles": 2,
+    "primitives": 1
+  },
+  {
+    "file": "waterfall.glb",
+    "bytes": 960956,
+    "triangles": 17748,
+    "primitives": 4
+  },
+  {
+    "file": "canopy0.glb",
+    "bytes": 684712,
+    "triangles": 11046,
+    "primitives": 2
+  },
+  {
+    "file": "canopy-fork0.glb",
+    "bytes": 725004,
+    "triangles": 14922,
+    "primitives": 3
+  },
+  {
+    "file": "ruins0.glb",
+    "bytes": 824104,
+    "triangles": 10326,
+    "primitives": 3
+  },
+  {
+    "file": "ruins-fork0.glb",
+    "bytes": 826208,
+    "triangles": 10422,
+    "primitives": 4
+  },
+  {
+    "file": "wood-deck.glb",
+    "bytes": 299520,
+    "triangles": 1040,
+    "primitives": 1
+  },
+  {
+    "file": "stone-deck.glb",
+    "bytes": 336220,
+    "triangles": 12,
+    "primitives": 1
+  },
+  {
+    "file": "block.glb",
+    "bytes": 269264,
+    "triangles": 4188,
+    "primitives": 2
+  },
+  {
+    "file": "root.glb",
+    "bytes": 383476,
+    "triangles": 2848,
+    "primitives": 2
+  },
+  {
+    "file": "beam.glb",
+    "bytes": 762160,
+    "triangles": 2872,
+    "primitives": 3
+  },
+  {
+    "file": "gap.glb",
+    "bytes": 2040,
+    "triangles": 24,
+    "primitives": 1
+  },
+  {
+    "file": "ranger.glb",
+    "bytes": 611612,
+    "triangles": 19498,
+    "primitives": 1
+  },
+  {
+    "file": "amber.glb",
+    "bytes": 612784,
+    "triangles": 19498,
+    "primitives": 1
+  },
+  {
+    "file": "river.glb",
+    "bytes": 614848,
+    "triangles": 19498,
+    "primitives": 1
+  },
+  {
+    "file": "orchid.glb",
+    "bytes": 612108,
+    "triangles": 19498,
+    "primitives": 1
+  },
+  {
+    "file": "coin.glb",
+    "bytes": 3484,
+    "triangles": 100,
+    "primitives": 1,
+    "rawBytes": 6316
+  }
+]

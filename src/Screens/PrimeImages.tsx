@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
-  View, FlatList, Image, StyleSheet, RefreshControl, TouchableOpacity, Text, Dimensions,
+  ActivityIndicator, View, FlatList, Image, StyleSheet, RefreshControl, TouchableOpacity, Text, Dimensions,
 } from 'react-native';
 import { colors } from '../Styling/colors';
 import { fetchImagesFromFirestore, PAGE_LIMIT, hasMoreDocs, PREMIUM_WALLPAPER_COLLECTIONS, type PremiumWallpaperCollection } from '../API/ApiHelper';
@@ -12,6 +12,7 @@ import {WallpaperImage, WallpaperSkeletonGrid} from '../Components/WallpaperImag
 import FlashMessage, { showMessage } from 'react-native-flash-message';
 import SqareAd from '../Components/SqareAd';
 import { checkIsPremiumUser } from '../Components/Useinterstitialad';
+import LottieView from 'lottie-react-native';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 
@@ -165,8 +166,12 @@ const PremiumAlbum = ({categoryName, title}: {categoryName: PremiumWallpaperColl
     return (
       <View style={{ flex: 1, backgroundColor: colors.white }}>
         <Back categoryName={`${title} 👑`} />
-        <View style={{paddingHorizontal: HORIZ_PAD}}>
-          <WallpaperSkeletonGrid columns={NUM_COLUMNS} tile={styles.image} />
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <LottieView
+            source={require('../assets/flashrunner.json')}
+            autoPlay loop speed={1.4}
+            style={{ width: scale(85), height: scale(85) }}
+          />
         </View>
       </View>
     );
@@ -219,7 +224,11 @@ const PremiumAlbum = ({categoryName, title}: {categoryName: PremiumWallpaperColl
         onEndReachedThreshold={0.5}
         ListFooterComponent={() => {
           if (loadingMore) {
-            return <WallpaperSkeletonGrid columns={NUM_COLUMNS} rows={1} tile={styles.image} />;
+            return (
+              <View style={{ paddingVertical: scale(12), alignItems: 'center' }}>
+                <ActivityIndicator size="small" color="#000000" />
+              </View>
+            );
           }
           if (!hasMore) {
             return <Text style={styles.noMoreText}>No more images</Text>;

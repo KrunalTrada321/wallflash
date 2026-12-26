@@ -1,6 +1,6 @@
 import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions,
+  ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions,
 } from 'react-native';
 import {WallpaperImage, WallpaperSkeletonGrid} from '../Components/WallpaperImage';
 import {useNavigation} from '@react-navigation/native';
@@ -8,6 +8,8 @@ import {fetchPremiumWallpaperPage, type PremiumWallpaperCursors} from '../API/Ap
 import SqareAd from '../Components/SqareAd';
 import {checkIsPremiumUser} from '../Components/Useinterstitialad';
 import {colors} from '../Styling/colors';
+import LottieView from 'lottie-react-native';
+import {scale} from 'react-native-size-matters';
 
 const COLUMNS = 3;
 const PADDING = 8;
@@ -153,13 +155,25 @@ export default function HomeScreen() {
         contentContainerStyle={styles.content}
         renderItem={renderGroup}
         ListEmptyComponent={loading ? (
-          <WallpaperSkeletonGrid columns={COLUMNS} tile={[styles.card, {width: cardWidth}]} rowStyle={styles.gridRow} />
+          <View style={styles.loaderContainer}>
+            <LottieView
+              source={require('../assets/flashrunner.json')}
+              autoPlay
+              loop
+              speed={1.4}
+              style={{width: scale(85), height: scale(85)}}
+            />
+          </View>
         ) : (
           <Text style={styles.status}>{error ? 'Couldn’t load Premium wallpapers.' : 'No Premium wallpapers available yet.'}</Text>
         )}
         ListFooterComponent={
           loading && !refreshing && images.length > 0
-            ? <WallpaperSkeletonGrid columns={COLUMNS} rows={1} tile={[styles.card, {width: cardWidth}]} rowStyle={styles.gridRow} />
+            ? (
+              <View style={{paddingVertical: scale(14), alignItems: 'center'}}>
+                <ActivityIndicator size="small" color={colors.primary} />
+              </View>
+            )
             : !loading && (error || hasMore) ? (
               <Pressable accessibilityRole="button" onPress={() => load(error === 'reset')}>
                 <Text style={[styles.status, styles.action]}>{error ? 'Try again' : 'Load more'}</Text>
@@ -193,4 +207,5 @@ const styles = StyleSheet.create({
   image: {width: '100%', height: '100%'},
   status: {padding: 18, textAlign: 'center', color: colors.primary},
   action: {fontWeight: '800'},
+  loaderContainer: {flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background},
 });

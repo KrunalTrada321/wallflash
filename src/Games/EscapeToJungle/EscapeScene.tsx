@@ -44,7 +44,6 @@ const COIN_COPIES = {instanceCount: LEVEL.coins.length};
 const UP: Float3 = [0, 1, 0];
 const PITCH: Float3 = [1, 0, 0];
 const HIDDEN: Float3 = [0, -150, 0];
-const SCALE_ONE: Float3 = [1, 1, 1];
 let nextScene = 0;
 const FOREST_SITES: Float3[] = [[0, 0, 1], [0, 0, 28], [-3.7, 0, 54], [-2.8, 0, 81]];
 const CHANNEL = [
@@ -94,9 +93,9 @@ function frameStates(): Map<string, FrameState> {
   return runtime.escapeJungleFrames ??= new Map();
 }
 
-function position(manager: TransformManager, entity: Entity, at: Float3, yaw = 0, scale: Float3 = SCALE_ONE) {
+function position(manager: TransformManager, entity: Entity, at: Float3, yaw = 0, scale?: Float3) {
   'worklet';
-  manager.setEntityScale(entity, scale, false);
+  manager.setEntityScale(entity, scale ?? [1, 1, 1], false);
   if (yaw) manager.setEntityRotation(entity, yaw, UP, true);
   manager.setEntityPosition(entity, at, true);
 }
@@ -371,8 +370,22 @@ function SceneContent({start, outfit, performance, reducedMotion, hintPuzzle, re
         : riverHint ? [mechanism.x, 1.47 + bob, mechanism.z] : HIDDEN, false);
       manager.setEntityPosition(model.hints[1], yardHint ? [LEVEL.crate.x, .45 + bob, LEVEL.crate.plate] : HIDDEN, false);
       const height = reducedMotion ? 0 : Math.sin(run.stepTime / .46 * Math.PI) * .53;
-      const stride = run.speed < .05 ? walkCycle.duration * .10 : run.stride / 1.43 % walkCycle.duration;
-      position(manager, model.ranger, [run.x, height, run.z], run.heading);
+      const idle = run.speed < .05 && run.stepTime <= 0;
+      const neutral = walkCycle.duration * .25;
+      let stride = run.stride / 1.43 % walkCycle.duration;
+      if (idle) {
+        const current = state.lastPose < 0 ? neutral : state.lastPose;
+        const delta = Math.atan2(
+          Math.sin((neutral - current) / walkCycle.duration * Math.PI * 2),
+          Math.cos((neutral - current) / walkCycle.duration * Math.PI * 2),
+        ) / (Math.PI * 2) * walkCycle.duration;
+        const settled = current + delta * (reducedMotion ? 1 : Math.min(1, drawStep * 10));
+        const swayPose = reducedMotion ? 0 : Math.sin(run.time * 2.2) * .014 * walkCycle.duration;
+        stride = (settled + swayPose + walkCycle.duration) % walkCycle.duration;
+      }
+      const idleSway = idle && !reducedMotion ? Math.sin(run.time * 1.4) * .035 : 0;
+      const idleBreath = idle && !reducedMotion ? 1 + Math.sin(run.time * 2.4) * .016 : 1;
+      position(manager, model.ranger, [run.x, height, run.z], run.heading + idleSway, [1, idleBreath, 1]);
       if (state.lastPose !== stride) {
         state.lastPose = stride;
         model.animator.applyAnimation(walkCycle.clip, stride);

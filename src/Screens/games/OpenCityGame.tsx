@@ -1,4 +1,4 @@
-import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useStore} from 'zustand';
 import {useShallow} from 'zustand/react/shallow';
 import {
@@ -179,7 +179,7 @@ export default function OpenCityGame() {
   const [assetsLoaded, setAssetsLoaded] = useState(0);
   const [session, setSession] = useState<OpenCitySession>('boot');
   const [sceneReady, setSceneReady] = useState(false);
-  const [frameStatsEnabled, setFrameStatsEnabled] = useState(false);
+  const [frameStatsEnabled, setFrameStatsEnabled] = useState(true);
   const [frameStats, setFrameStats] = useState<CityFrameStats | null>(null);
   const [landscapeReady, setLandscapeReady] = useState(false);
   const [running, setRunning] = useState(false);
@@ -323,6 +323,10 @@ export default function OpenCityGame() {
     showOverlay('wallet');
   }
 
+  useLayoutEffect(() => {
+    Orientation.lockToLandscape();
+  }, []);
+
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
     paused.value = sessionRef.current !== 'playing' || overlayRef.current !== null || AppState.currentState !== 'active';
@@ -371,6 +375,7 @@ export default function OpenCityGame() {
     const sub = AppState.addEventListener('change', state => {
       const foreground = state === 'active';
       setActive(foreground);
+      if (foreground && focusedRef.current) Orientation.lockToLandscape();
       paused.value = sessionRef.current !== 'playing' || !foreground || !focusedRef.current || overlayRef.current !== null;
       if (!foreground) {
         if (sessionRef.current === 'playing') persistLocation(lastHud.current);
@@ -381,12 +386,12 @@ export default function OpenCityGame() {
   }, [paused, clearControls, persistLocation]);
 
   useEffect(() => {
-    if (session !== 'loading' || sceneReady || loadFailed || !active || !focused) {
+    if (session !== 'loading' || sceneReady || loadFailed || !active || !focused || !landscapeReady) {
       return;
     }
-    const timer = setTimeout(() => setLoadFailed(true), 25_000);
+    const timer = setTimeout(() => setLoadFailed(true), 45_000);
     return () => clearTimeout(timer);
-  }, [active, assetsLoaded, focused, loadFailed, sceneKey, sceneReady, session]);
+  }, [active, assetsLoaded, focused, landscapeReady, loadFailed, sceneKey, sceneReady, session]);
 
   const commit = useCallback((next: Progress) => {
     if (!loaded.readable) {
@@ -434,13 +439,16 @@ export default function OpenCityGame() {
     }
     const previous = lastHud.current;
     lastHud.current = next;
-    if (sessionRef.current === 'playing' && Date.now() - lastLocationSave.current >= 2000) persistLocation(next);
+    if (sessionRef.current === 'playing' && Date.now() - lastLocationSave.current >= 5000) persistLocation(next);
     if (!previous || previous.walking !== next.walking || previous.canInteract !== next.canInteract || previous.bikePickup !== next.bikePickup
       || previous.exitRequested !== next.exitRequested || previous.exitBlocked !== next.exitBlocked
       || previous.attempt !== next.attempt || previous.mission !== next.mission
       || previous.checkpoint !== next.checkpoint || Math.ceil(previous.remaining) !== Math.ceil(next.remaining)
-      || previous.x !== next.x || previous.z !== next.z || previous.carX !== next.carX || previous.carZ !== next.carZ
-      || previous.yaw !== next.yaw || previous.speed !== next.speed || previous.pace !== next.pace
+      || Math.round(previous.x * 2) !== Math.round(next.x * 2) || Math.round(previous.z * 2) !== Math.round(next.z * 2)
+      || Math.round(previous.carX * 2) !== Math.round(next.carX * 2) || Math.round(previous.carZ * 2) !== Math.round(next.carZ * 2)
+      || Math.round(previous.yaw * 10) !== Math.round(next.yaw * 10)
+      || Math.round(Math.abs(previous.speed) * 3.6) !== Math.round(Math.abs(next.speed) * 3.6)
+      || Math.round(previous.pace * 8) !== Math.round(next.pace * 8)
       || previous.steps !== next.steps || previous.nitro !== next.nitro || previous.boosting !== next.boosting
       || previous.nitroSeconds !== next.nitroSeconds
       || previous.swimming !== next.swimming || previous.hit !== next.hit || previous.knockdown !== next.knockdown

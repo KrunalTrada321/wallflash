@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, FlatList, Image, StyleSheet, Dimensions, RefreshControl, Text, TouchableOpacity } from 'react-native';
+import { ActivityIndicator, View, FlatList, Image, StyleSheet, Dimensions, RefreshControl, Text, TouchableOpacity } from 'react-native';
 import {WallpaperImage, WallpaperSkeletonGrid} from '../Components/WallpaperImage';
 import NetInfo from '@react-native-community/netinfo';
 import { fetchImagesFromFirestore, PAGE_LIMIT, hasMoreDocs } from '../API/ApiHelper';
@@ -9,6 +9,7 @@ import { colors } from '../Styling/colors';
 import LoaderKit from 'react-native-loader-kit';
 import ShortBanner from '../Components/ShortBanner';
 import Back from '../Components/Back';
+import LottieView from 'lottie-react-native';
 
 // 🔹 Screen width for responsive image sizes
 const SCREEN_WIDTH = Dimensions.get('window').width;
@@ -182,8 +183,12 @@ const SeasonalImages = () => {
     return (
       <View style={{flex: 1}}>
         <Back />
-        <View style={styles.container}>
-          <WallpaperSkeletonGrid columns={3} tile={styles.image} />
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <LottieView
+            source={require('../assets/flashrunner.json')}
+            autoPlay loop speed={1.4}
+            style={{ width: scale(85), height: scale(85) }}
+          />
         </View>
       </View>
     );
@@ -228,7 +233,11 @@ const SeasonalImages = () => {
 
           ListFooterComponent={() => {
             if (loading && !refreshing && images.length > 0) {
-              return <WallpaperSkeletonGrid columns={3} rows={1} tile={styles.image} />;
+              return (
+                <View style={{ paddingVertical: scale(16), marginTop: scale(8), alignItems: 'center' }}>
+                  <ActivityIndicator size="small" color="#000000" />
+                </View>
+              );
             }
             if (!hasMore) {
               return (

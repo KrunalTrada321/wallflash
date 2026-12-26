@@ -185,15 +185,16 @@ function walk(run: Adventure, x: number, z: number) {
   return true;
 }
 
-export function stepAdventure(run: Adventure, inputX: number, inputZ: number, dt = STEP) {
+export function stepAdventure(run: Adventure, inputX: number, inputZ: number, dt?: number) {
   'worklet';
+  const step = dt ?? STEP;
   if (run.saved.complete) return;
   const route = layout();
-  run.time += dt;
-  run.stepTime = Math.max(0, run.stepTime - dt);
+  run.time += step;
+  run.stepTime = Math.max(0, run.stepTime - step);
   const beforeX = run.x, beforeZ = run.z;
   if (run.grip) {
-    const next = Math.max(route.crate.z - 1.7, Math.min(route.crate.plate, run.crateZ + inputZ * dt * 1.38));
+    const next = Math.max(route.crate.z - 1.7, Math.min(route.crate.plate, run.crateZ + inputZ * step * 1.38));
     run.crateZ = next;
     run.z = next + run.grip * 1.18;
     if (next >= route.crate.plate - .06) {
@@ -204,12 +205,12 @@ export function stepAdventure(run: Adventure, inputX: number, inputZ: number, dt
     }
   } else if (run.stepTime === 0) {
     const magnitude = Math.max(1, Math.hypot(inputX, inputZ));
-    const scale = dt * 2.15 / magnitude;
+    const scale = step * 2.15 / magnitude;
     if (!walk(run, run.x + inputX * scale, run.z) || !walk(run, run.x, run.z + inputZ * scale)) return;
     if (Math.hypot(inputX, inputZ) > .06) run.heading = Math.atan2(inputX, inputZ);
   }
   const distance = Math.hypot(run.x - beforeX, run.z - beforeZ);
-  run.speed = distance / dt;
+  run.speed = distance / step;
   run.stride += distance;
   if (run.saved.bridge && run.z >= 57 && run.saved.checkpoint < 2) {
     run.saved.checkpoint = 2;

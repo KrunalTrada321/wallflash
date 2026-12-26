@@ -38,7 +38,7 @@ const StackNav = () => (
             <Stack.Screen
                 name="OpenCityGame"
                 getComponent={() => require('../Screens/games/OpenCityGame').default}
-                options={{ animation: 'none', gestureEnabled: false, contentStyle: { backgroundColor: '#132023' } }}
+                options={{ animation: 'none', orientation: 'landscape', gestureEnabled: false, contentStyle: { backgroundColor: '#132023' } }}
             />
         )}
     </Stack.Navigator>

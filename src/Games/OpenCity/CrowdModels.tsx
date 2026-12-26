@@ -1,4 +1,4 @@
-import React, {useEffect} from 'react';
+import React, {memo, useEffect} from 'react';
 import {useModel, type FilamentAsset} from 'react-native-filament';
 
 const SOURCES: number[] = [
@@ -26,7 +26,7 @@ const SOURCES: number[] = [
 export const CROWD_MODEL_COUNT = SOURCES.length;
 export const CROWD_COPIES = 2;
 export const CROWD_CAPACITY = CROWD_MODEL_COUNT * CROWD_COPIES;
-export const VISIBLE_CROWD_LIMIT = 36;
+export const VISIBLE_CROWD_LIMIT = 18;
 const INSTANCES = {instanceCount: CROWD_COPIES, addToScene: false, shouldReleaseSourceData: false};
 type Props = {onAsset: (index: number, asset: FilamentAsset | undefined) => void};
 
@@ -37,6 +37,8 @@ function CrowdModel({index, onAsset}: Props & {index: number}) {
   return null;
 }
 
-export default function CrowdModels({onAsset}: Props) {
+const CrowdModels = memo(function CrowdModels({onAsset}: Props) {
   return <>{SOURCES.map((_, index) => <CrowdModel key={index} index={index} onAsset={onAsset} />)}</>;
-}
+});
+
+export default CrowdModels;

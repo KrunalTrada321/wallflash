@@ -105,20 +105,26 @@ export function loadEscape() {
     commit(progress);
     return progress;
   }
-  const saved = JSON.parse(raw) as EscapeProgress | null;
+  let saved: EscapeProgress | null = null;
+  try {
+    saved = JSON.parse(raw) as EscapeProgress | null;
+  } catch {
+    saved = null;
+  }
   if (saved?.version !== 2 || amount(saved.wallet) !== saved.wallet || !Array.isArray(saved.cleared) ||
     !Array.isArray(saved.owned) || !saved.owned.includes(saved.equipped) || !isOutfit(saved.equipped) ||
     !saved.claimedCoins || !saved.hints || !saved.receipts) {
-    throw new Error('Escape to Jungle save could not be read.');
+    const progress = migrateLegacy(storage.getString(LEGACY_KEY));
+    commit(progress);
+    return progress;
   }
-  if (saved.active && (saved.active.levelId !== LEVEL.id || saved.active.contentVersion !== LEVEL.contentVersion ||
-    !Number.isInteger(saved.active.checkpoint) || saved.active.checkpoint < 0 ||
-    saved.active.checkpoint >= LEVEL.checkpoints.length || !Array.isArray(saved.active.coins) ||
-    ![0, 1, 2].includes(saved.active.detent) || typeof saved.active.attempt !== 'string')) {
-    throw new Error('The saved checkpoint could not be read.');
-  }
-  const progress = {...saved, settings: settingValues(saved.settings)};
-  useEscapeProgress.setState({progress});
+  const activeValid = !saved.active || (saved.active.levelId === LEVEL.id && saved.active.contentVersion === LEVEL.contentVersion &&
+    Number.isInteger(saved.active.checkpoint) && saved.active.checkpoint >= 0 &&
+    saved.active.checkpoint < LEVEL.checkpoints.length && Array.isArray(saved.active.coins) &&
+    [0, 1, 2].includes(saved.active.detent) && typeof saved.active.attempt === 'string');
+  const progress = {...saved, active: activeValid ? saved.active : null, settings: settingValues(saved.settings)};
+  if (!activeValid) commit(progress);
+  else useEscapeProgress.setState({progress});
   return progress;
 }
 

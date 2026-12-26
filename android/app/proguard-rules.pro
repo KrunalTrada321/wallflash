@@ -90,5 +90,11 @@
 -dontwarn com.unity3d.services.**
 -dontwarn com.google.ar.core.**
 
+# -----------------------------------------------------------------------------
+# Meta Audience Network & Mediation Adapter
+# -----------------------------------------------------------------------------
+-keep class com.facebook.ads.** { *; }
+-dontwarn com.facebook.ads.**
+
 # Google User Messaging Platform
 -keep class com.google.android.gms.internal.consent_sdk.** { *; }

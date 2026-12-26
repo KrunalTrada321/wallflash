@@ -22,6 +22,7 @@ import { useNavigation } from '@react-navigation/native';
 import { colors } from '../Styling/colors';
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from 'react-native-vector-icons/Ionicons';
+import LottieView from 'lottie-react-native';
 import { fetchImagesFromFirestore, fetchSeasonData, SeasonData, PAGE_LIMIT, hasMoreDocs } from '../API/ApiHelper';
 import SqareAd from '../Components/SqareAd';
 
@@ -158,8 +159,12 @@ const TrendingScreen = () => {
   // ─── Initial Loader ──────────────────────────────────────────────────────
   if (loading && images.length === 0 && !seasonData) {
     return (
-      <View style={{flex: 1, paddingHorizontal: CONTAINER_PAD, backgroundColor: colors.background}}>
-        <WallpaperSkeletonGrid columns={NUM_COLUMNS} tile={styles.image} />
+      <View style={{flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background}}>
+        <LottieView
+          source={require('../assets/flashrunner.json')}
+          autoPlay loop speed={1.4}
+          style={{ width: scale(85), height: scale(85) }}
+        />
       </View>
     );
   }
@@ -318,10 +323,20 @@ const TrendingScreen = () => {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.flashColor} />}
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.5}
-        ListEmptyComponent={loading ? <WallpaperSkeletonGrid columns={NUM_COLUMNS} tile={styles.image} /> : null}
+        ListEmptyComponent={loading ? (
+          <View style={{ paddingVertical: scale(80), justifyContent: 'center', alignItems: 'center' }}>
+            <LottieView
+              source={require('../assets/flashrunner.json')}
+              autoPlay loop speed={1.4}
+              style={{ width: scale(85), height: scale(85) }}
+            />
+          </View>
+        ) : null}
         ListFooterComponent={
           loadingMore ? (
-            <WallpaperSkeletonGrid columns={NUM_COLUMNS} rows={1} tile={styles.image} />
+            <View style={{ paddingVertical: scale(20), alignItems: 'center', justifyContent: 'center' }}>
+              <ActivityIndicator size="small" color={colors.flashColor} />
+            </View>
           ) : !hasMore && images.length > 0 ? (
             <View style={{ alignItems: 'center', marginVertical: scale(15) }}>
               <Text style={styles.endText}>You're all caught up ✨</Text>

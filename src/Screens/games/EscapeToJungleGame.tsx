@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, AppState, BackHandler, Image, Linking, ImageBackground, NativeModules, Pressable, ScrollView, StatusBar, StyleSheet, Text, Vibration, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {useFocusEffect, useIsFocused, useNavigation} from '@react-navigation/native';
@@ -143,6 +143,10 @@ export default function EscapeToJungleGame() {
     move.value = {x: 0, y: 0};
   }, [move]);
 
+  useLayoutEffect(() => {
+    Orientation.lockToLandscape();
+  }, []);
+
   useFocusEffect(useCallback(() => {
     Orientation.lockToLandscape();
     return () => {
@@ -164,7 +168,7 @@ export default function EscapeToJungleGame() {
     const sub = AppState.addEventListener('change', state => {
       setActive(state === 'active');
       if (state !== 'active') { paused.value = true; resetInput(); }
-      else { setDay(utcDay()); flushRewards(); }
+      else { Orientation.lockToLandscape(); setDay(utcDay()); flushRewards(); }
     });
     return () => sub.remove();
   }, [paused, resetInput]);
@@ -522,6 +526,7 @@ export default function EscapeToJungleGame() {
                     <Button label="Settings" icon="settings-outline" secondary onPress={() => setPanel('settings')} />
                     {rewardButton('pause')}
                     <Button label="Levels" icon="list-outline" secondary onPress={leaveForLevels} />
+                    <Button label="Exit game" icon="exit-outline" secondary onPress={() => navigation.goBack()} />
                   </>}
                   {panel === 'hint' && puzzle && <>
                     <Text style={styles.copy}>{puzzle === 'yard' ? 'Service gate' : 'River sluice'}</Text>

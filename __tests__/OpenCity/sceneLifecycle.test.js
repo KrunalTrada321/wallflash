@@ -296,12 +296,12 @@ test('Android uses fixed resolution and bypasses post-processing in Performance 
   try {
     act(() => { tree = renderer.create(<CityScene {...props} performanceMode={false} />); });
     expect(tree.root.findByType('NativeScene').props).toMatchObject({
-      dynamicResolutionOptions: {enabled: false}, postProcessing: true, antiAliasing: 'FXAA',
+      dynamicResolutionOptions: {enabled: true, minScale: [0.9, 0.9]}, postProcessing: true, antiAliasing: 'FXAA',
     });
 
     act(() => { tree.update(<CityScene {...props} performanceMode />); });
     expect(tree.root.findByType('NativeScene').props).toMatchObject({
-      dynamicResolutionOptions: {enabled: false}, postProcessing: false, antiAliasing: 'none',
+      dynamicResolutionOptions: {enabled: true, minScale: [0.85, 0.85]}, postProcessing: false, antiAliasing: 'none',
     });
     expect(mockModelReleased).not.toHaveBeenCalled();
   } finally {

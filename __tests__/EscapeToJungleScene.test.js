@@ -32,6 +32,7 @@ const mockAnimator = {
   getAnimationDuration: () => 1,
   applyAnimation: jest.fn(),
   updateBoneMatrices: jest.fn(),
+  resetBoneMatrices: jest.fn(),
 };
 const mockAsset = {
   getRoot: () => mockEntity, getFirstEntityByName: () => mockEntity,

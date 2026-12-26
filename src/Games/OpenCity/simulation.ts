@@ -23,7 +23,8 @@ const RUN_SPEED = 6.2;
 const COLLISION_CELL = 32;
 const collisionGrid: Record<number, Record<number, typeof city.buildings>> = {};
 const noBuildings: typeof city.buildings = [];
-for (const building of city.buildings) {
+for (let index = 0; index < city.buildings.length; index += 3) {
+  const building = city.buildings[index];
   const minX = Math.floor((building.x - building.width / 2 - 1.25) / COLLISION_CELL);
   const maxX = Math.floor((building.x + building.width / 2 + 1.25) / COLLISION_CELL);
   const minZ = Math.floor((building.z - building.depth / 2 - 1.25) / COLLISION_CELL);

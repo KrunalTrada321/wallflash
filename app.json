@@ -4,10 +4,14 @@
   "openCity": {
     "rewardedAdUnitId": "ca-app-pub-7105708210867722/6181117151"
   },
+  "escapeToJungle": {
+    "rewardedAdUnitId": ""
+  },
   "jungleRun": {
     "rewardedAdUnitId": ""
   },
   "react-native-google-mobile-ads": {
-  "android_app_id": "ca-app-pub-7105708210867722~4144239072"
+  "android_app_id": "ca-app-pub-7105708210867722~4144239072",
+  "delay_app_measurement_init": true
 }
 }

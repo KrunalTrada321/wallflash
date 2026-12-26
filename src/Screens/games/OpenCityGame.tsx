@@ -20,12 +20,12 @@ import DeviceInfo from 'react-native-device-info';
 import Orientation from 'react-native-orientation-locker';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
-import CityScene, {type GameHud, type JobCommand, type VehicleCommand} from '../../Games/OpenCity/CityScene';
+import CityScene, {type CityFrameStats, type GameHud, type JobCommand, type VehicleCommand} from '../../Games/OpenCity/CityScene';
 import GameControls from '../../Games/OpenCity/GameControls';
 import {BikeHud} from '../../Games/OpenCity/BikeHud';
 import {isBike} from '../../Games/OpenCity/bikes';
 import {OUTFITS, OUTFIT_IDS, type OutfitId} from '../../Games/OpenCity/outfits';
-import CityLoading from '../../Games/OpenCity/CityLoading';
+import CityLoading, {type OpenCitySession} from '../../Games/OpenCity/CityLoading';
 import ArcadeCabinet from '../../Games/OpenCity/ArcadeCabinet';
 import {FullCityMap, Minimap, type MapViewport} from '../../Games/OpenCity/CityMap';
 import {findStreetRoute, harborWaypoint, type Waypoint} from '../../Games/OpenCity/navigation';
@@ -177,7 +177,10 @@ export default function OpenCityGame() {
   const [active, setActive] = useState(AppState.currentState === 'active');
   const [loadFailed, setLoadFailed] = useState(false);
   const [assetsLoaded, setAssetsLoaded] = useState(0);
-  const [introDone, setIntroDone] = useState(false);
+  const [session, setSession] = useState<OpenCitySession>('boot');
+  const [sceneReady, setSceneReady] = useState(false);
+  const [frameStatsEnabled, setFrameStatsEnabled] = useState(false);
+  const [frameStats, setFrameStats] = useState<CityFrameStats | null>(null);
   const [landscapeReady, setLandscapeReady] = useState(false);
   const [running, setRunning] = useState(false);
   const [weapon, setWeapon] = useState<Weapon>('fists');
@@ -190,7 +193,8 @@ export default function OpenCityGame() {
   const [pendingAd, setPendingAd] = useState<{day: string; id: string} | null>(null);
   const cueId = useRef(0);
   const lastHud = useRef<GameHud | null>(null);
-  const introDoneRef = useRef(false);
+  const sessionRef = useRef<OpenCitySession>('boot');
+  const sceneAttempt = useRef(0);
   const lastLocationSave = useRef(0);
   const handledAttempt = useRef(0);
   const jobSerial = useRef(loaded.progress.activeJob ? 1 : 0);
@@ -225,11 +229,33 @@ export default function OpenCityGame() {
   const orbit = useUIValue(0);
   const pitch = useUIValue(0);
   const autoRun = useUIValue(false);
+  const changeSession = useCallback((next: OpenCitySession) => {
+    sessionRef.current = next;
+    setSession(next);
+  }, []);
+  const showLobby = useCallback(() => {
+    if (sessionRef.current === 'boot') changeSession('lobby');
+  }, [changeSession]);
+  const startCity = useCallback(() => {
+    if (sessionRef.current !== 'lobby') return;
+    changeSession('loading');
+  }, [changeSession]);
+  const resetLoading = useCallback((next: 'lobby' | 'loading') => {
+    const attempt = ++sceneAttempt.current;
+    lastHud.current = null;
+    setHud(null);
+    setSceneReady(false);
+    setAssetsLoaded(0);
+    setLoadFailed(false);
+    setSceneKey(attempt);
+    changeSession(next);
+  }, [changeSession]);
   const finishIntro = useCallback(() => {
-    introDoneRef.current = true;
-    paused.value = !focusedRef.current || overlayRef.current !== null || AppState.currentState !== 'active';
-    setIntroDone(true);
-  }, [paused]);
+    if (sessionRef.current !== 'loading' || !focusedRef.current || AppState.currentState !== 'active') return;
+    changeSession('playing');
+    paused.value = overlayRef.current !== null;
+  }, [changeSession, paused]);
+  const introDone = session === 'playing';
   const emitCue = useCallback((type: AudioCue) => {
     cueId.current += 1;
     setCue({type, id: cueId.current});
@@ -287,7 +313,7 @@ export default function OpenCityGame() {
 
   const showOverlay = useCallback((next: Overlay) => {
     overlayRef.current = next;
-    paused.value = !introDoneRef.current || !focusedRef.current || next !== null || AppState.currentState !== 'active';
+    paused.value = sessionRef.current !== 'playing' || !focusedRef.current || next !== null || AppState.currentState !== 'active';
     clearControls();
     setOverlay(next);
   }, [paused, clearControls]);
@@ -299,10 +325,14 @@ export default function OpenCityGame() {
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
-    paused.value = !introDoneRef.current || overlayRef.current !== null || AppState.currentState !== 'active';
+    paused.value = sessionRef.current !== 'playing' || overlayRef.current !== null || AppState.currentState !== 'active';
     Orientation.lockToLandscape();
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!lastHud.current) {
+      if (sessionRef.current === 'loading') {
+        resetLoading('lobby');
+        return true;
+      }
+      if (sessionRef.current !== 'playing') {
         navigation.goBack();
         return true;
       }
@@ -324,7 +354,7 @@ export default function OpenCityGame() {
       return true;
     });
     return () => {
-      persistLocation(lastHud.current);
+      if (sessionRef.current === 'playing') persistLocation(lastHud.current);
       focusedRef.current = false;
       paused.value = true;
       clearControls();
@@ -335,30 +365,28 @@ export default function OpenCityGame() {
         Orientation.lockToPortrait();
       }
     };
-  }, [paused, clearControls, showOverlay, navigation, persistLocation]));
+  }, [paused, clearControls, showOverlay, navigation, persistLocation, resetLoading]));
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
       const foreground = state === 'active';
       setActive(foreground);
-      paused.value = !introDoneRef.current || !foreground || !focusedRef.current || overlayRef.current !== null;
+      paused.value = sessionRef.current !== 'playing' || !foreground || !focusedRef.current || overlayRef.current !== null;
       if (!foreground) {
-        persistLocation(lastHud.current);
+        if (sessionRef.current === 'playing') persistLocation(lastHud.current);
         clearControls();
       }
     });
     return () => sub.remove();
   }, [paused, clearControls, persistLocation]);
 
-  const loadedScene = hud !== null;
   useEffect(() => {
-    if (loadedScene || !active || !focused) {
+    if (session !== 'loading' || sceneReady || loadFailed || !active || !focused) {
       return;
     }
-    setLoadFailed(false);
     const timer = setTimeout(() => setLoadFailed(true), 25_000);
     return () => clearTimeout(timer);
-  }, [active, assetsLoaded, focused, loadedScene, sceneKey]);
+  }, [active, assetsLoaded, focused, loadFailed, sceneKey, sceneReady, session]);
 
   const commit = useCallback((next: Progress) => {
     if (!loaded.readable) {
@@ -401,12 +429,12 @@ export default function OpenCityGame() {
   const ad = useCoinReward(overlay === 'wallet' && adsUsed < AD_DAILY_LIMIT && !pendingAd, grantAd);
 
   const onHud = useCallback((next: GameHud) => {
-    if (!focusedRef.current) {
+    if (!focusedRef.current || sceneAttempt.current !== sceneKey || sessionRef.current === 'lobby') {
       return;
     }
     const previous = lastHud.current;
     lastHud.current = next;
-    if (introDoneRef.current && Date.now() - lastLocationSave.current >= 2000) persistLocation(next);
+    if (sessionRef.current === 'playing' && Date.now() - lastLocationSave.current >= 2000) persistLocation(next);
     if (!previous || previous.walking !== next.walking || previous.canInteract !== next.canInteract || previous.bikePickup !== next.bikePickup
       || previous.exitRequested !== next.exitRequested || previous.exitBlocked !== next.exitBlocked
       || previous.attempt !== next.attempt || previous.mission !== next.mission
@@ -491,7 +519,7 @@ export default function OpenCityGame() {
       if (completed) emitCue('result');
       showOverlay('result');
     } else if (updated !== latest) commit(updated);
-  }, [commit, getProgress, showOverlay, emitCue, clearControls, persistLocation]);
+  }, [sceneKey, commit, getProgress, showOverlay, emitCue, clearControls, persistLocation]);
 
   function recenterCamera() {
     orbit.value = 0;
@@ -650,11 +678,18 @@ export default function OpenCityGame() {
   const activeObjective = isDelivering ? objective?.label ?? harborObjective :
     harborStage === 'drive' || harborStage === 'handoff' ? harborObjective : '';
 
+  const onCityReady = useCallback(() => {
+    if (sceneAttempt.current === sceneKey) setSceneReady(true);
+  }, [sceneKey]);
+  const onCityAssetsLoaded = useCallback((count: number) => {
+    if (sceneAttempt.current === sceneKey) setAssetsLoaded(count);
+  }, [sceneKey]);
+
   return (
     <GestureHandlerRootView style={styles.root} onLayout={({nativeEvent: {layout}}) =>
       setLandscapeReady(layout.width >= layout.height && layout.height > 0)}>
       {focused && <StatusBar hidden />}
-      <GameScene
+      {(introDone || session === 'loading' && !loadFailed) && <GameScene
         key={`scene-${sceneKey}`}
         joystick={joystick}
         orbit={orbit}
@@ -685,9 +720,20 @@ export default function OpenCityGame() {
         performanceMode={progress.graphics === 'performance'}
         renderingEnabled={active && focused && landscapeReady}
         onHud={onHud}
-        onAssetsLoaded={setAssetsLoaded}
-      />
+        onReady={onCityReady}
+        frameStatsEnabled={frameStatsEnabled}
+        onFrameStats={setFrameStats}
+        onAssetsLoaded={onCityAssetsLoaded}
+      />}
 
+      {showHud && frameStatsEnabled && (
+        <View pointerEvents="none" style={styles.frameStats}>
+          <Text style={styles.frameStatsText}>{frameStats
+            ? `${frameStats.fps.toFixed(1)} callbacks/s | p95 ${frameStats.p95.toFixed(1)} ms | p99 ${frameStats.p99.toFixed(1)} ms
+CPU prep ${frameStats.cpu.toFixed(1)} ms | slow frames ${frameStats.overBudget}/120`
+            : 'Measuring frame pacing...'}</Text>
+        </View>
+      )}
       {showHud && (
         <>
           {hud.hurt && <View pointerEvents="none" style={styles.damageEdge} />}
@@ -826,12 +872,18 @@ export default function OpenCityGame() {
       )}
 
       {!introDone && (
-        <CityLoading key={`loading-${sceneKey}`} assets={assetsLoaded} ready={loadedScene} failed={loadFailed && !loadedScene}
-          finish={finishIntro} back={() => navigation.goBack()} retry={() => {
-            setLoadFailed(false);
-            setAssetsLoaded(0);
-            setSceneKey(key => key + 1);
-          }} />
+        <CityLoading
+          phase={session}
+          assets={assetsLoaded}
+          ready={sceneReady && active && focused}
+          failed={loadFailed}
+          continuing={Boolean(loaded.location || loaded.progress.activeJob)}
+          onLobbyReady={showLobby}
+          play={startCity}
+          finish={finishIntro}
+          back={() => session === 'loading' ? resetLoading('lobby') : navigation.goBack()}
+          retry={() => resetLoading('loading')}
+        />
       )}
 
       {overlay === 'map' && hud && <FullCityMap hud={hud} destination={destination} path={route}
@@ -958,6 +1010,8 @@ export default function OpenCityGame() {
               <>
                 <Action icon="play" title="Resume" onPress={() => showOverlay(null)} />
                 <View style={styles.panelActions}>
+                  <Action icon="pulse-outline" title={frameStatsEnabled ? 'Hide frame stats' : 'Show frame stats'}
+                    onPress={() => {setFrameStats(null); setFrameStatsEnabled(value => !value);}} secondary />
                   <Action icon="flag-outline" title="Mission map" onPress={() => showOverlay('map')} secondary />
                   <Action icon="wallet-outline" title={coinBalance + ' coins'} onPress={() => openWallet('pause')} secondary />
                   <Action icon={progress.muted ? 'volume-mute' : 'volume-high'} title={progress.muted ? 'Sound off' : 'Sound on'}
@@ -1016,6 +1070,9 @@ export default function OpenCityGame() {
 
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: '#314658'},
+  frameStats: {position: 'absolute', alignSelf: 'center', top: 10, zIndex: 2, borderRadius: 8,
+    backgroundColor: '#142226e8', paddingVertical: 5, paddingHorizontal: 10},
+  frameStatsText: {color: WHITE, fontSize: 11, textAlign: 'center', fontVariant: ['tabular-nums']},
   hud: {
     position: 'absolute',
     left: 14,

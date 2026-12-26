@@ -1,214 +1,155 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  Useinterstitialad.tsx
-//
-//  A reusable hook for Google AdMob interstitial ads with intelligent
-//  natural pacing & low disturbance frequency capping for mobile games.
-// ─────────────────────────────────────────────────────────────────────────────
+import {useCallback, useEffect, useRef} from 'react';
+import {useIsFocused} from '@react-navigation/native';
+import {InterstitialAd, AdEventType} from 'react-native-google-mobile-ads';
+import Orientation from 'react-native-orientation-locker';
+import {useAdsPrivacy} from '../Utils/AdsPrivacy';
+import {acquireFullscreenAd} from '../Utils/FullscreenAds';
 
-import { useEffect, useRef, useCallback } from "react";
-import {
-  InterstitialAd,
-  AdEventType,
-  TestIds,
-} from "react-native-google-mobile-ads";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { TEMP_PREMIUM_KEY } from "./RewardedPremiumAd";
-import Orientation from "react-native-orientation-locker";
-import { AppOpenAdManager } from "./AppOpenAdManager";
+const APP_UNIT_ID = 'ca-app-pub-7105708210867722/2085051949';
 
-const AD_UNIT_ID = __DEV__
-  ? TestIds.INTERSTITIAL
-  : "ca-app-pub-7105708210867722/2085051949";
+let lastShownAt = 0;
+let transitions = 0;
 
-// Global tracking to pace interstitial ads across level transitions and between games
-let globalLastAdTimestamp = Date.now();
-let globalTransitionCount = 0;
+export const checkIsPremiumUser = async (): Promise<boolean> => false;
 
-/**
- * Ad status check: Ads are NEVER stopped for any user (even if premium was purchased),
- * ensuring continuous high ad revenue throughout the app lifecycle.
- */
-export const checkIsPremiumUser = async (): Promise<boolean> => {
-  return false;
-};
-
-/** Checks if user has access to VIP content (either via IAP or temporary 30-min rewarded pass) */
-export const checkHasVipAccess = async (): Promise<boolean> => {
-  try {
-    const purchased = await AsyncStorage.getItem("isPremiumPurchased");
-    if (purchased === "true") return true;
-
-    const tempExpiry = await AsyncStorage.getItem(TEMP_PREMIUM_KEY);
-    if (tempExpiry && Date.now() < Number(tempExpiry)) return true;
-
-    return false;
-  } catch {
-    return false;
-  }
-};
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-export interface UseGameInterstitialAdOptions {
-  /** Minimum number of transitions (e.g. level completes, retries) before an ad can trigger. Default: 4 */
+interface InterstitialOptions {
   transitionInterval?: number;
-  /** Minimum cooldown in seconds between interstitial ads. Default: 90 seconds */
   cooldownSeconds?: number;
+  lockLandscapeOnDismiss?: boolean;
 }
 
-export interface UseGameInterstitialAdReturn {
-  /**
-   * Intelligently shows an interstitial ad between game transitions (levels, retries).
-   * Respects user experience with natural frequency capping:
-   * - Requires at least `transitionInterval` completed actions (default 2)
-   * - Enforces at least `cooldownSeconds` (default 45s)
-   * - Bypasses completely if user is premium
-   * - Preloads next ad seamlessly
-   * - Runs `onDismiss` immediately if ad is skipped, dismissed, or fails
-   */
-  showNaturalAd: (onDismiss?: () => void) => void;
-  /** Force show ad without checking interval counter (still respects premium) */
-  showAd: (onDismiss?: () => void) => void;
-  /** Whether an ad is currently loaded and ready to show. */
-  isAdLoaded: boolean;
-}
+function useInterstitialAd({
+  transitionInterval = 4,
+  cooldownSeconds = 90,
+  lockLandscapeOnDismiss = false,
+}: InterstitialOptions = {}) {
+  const focused = useIsFocused();
+  const canRequestAds = useAdsPrivacy(state => state.canRequestAds);
+  const enabled = focused && canRequestAds;
+  const show = useRef<((onDismiss: () => void) => void) | null>(null);
 
-// ─── Game Interstitial Hook with Natural Low-Disturbance Pacing ───────────────
-export function useGameInterstitialAd(options?: UseGameInterstitialAdOptions): UseGameInterstitialAdReturn {
-  const transitionInterval = options?.transitionInterval ?? 4;
-  const cooldownSeconds = options?.cooldownSeconds ?? 90;
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    let ad: InterstitialAd | null = null;
+    let release: ReturnType<typeof acquireFullscreenAd> = null;
+    let onDismiss: (() => void) | undefined;
+    let active = true;
 
-  const interstitialRef = useRef<InterstitialAd | null>(null);
-  const isAdLoadedRef = useRef(false);
-  const pendingCallbackRef = useRef<(() => void) | null>(null);
-
-  // ── Load (or reload) an ad ──────────────────────────────────────────────────
-  const loadAd = useCallback(() => {
-    try {
-      const ad = InterstitialAd.createForAdRequest(AD_UNIT_ID, {
-        requestNonPersonalizedAdsOnly: false,
-      });
-
-      ad.addAdEventListener(AdEventType.LOADED, () => {
-        isAdLoadedRef.current = true;
-      });
-
-      ad.addAdEventListener(AdEventType.ERROR, () => {
-        isAdLoadedRef.current = false;
-        pendingCallbackRef.current?.();
-        pendingCallbackRef.current = null;
-        // Auto-retry loading after 8 seconds so next transition has an ad ready
-        setTimeout(() => {
-          loadAd();
-        }, 8000);
-      });
-
-      ad.addAdEventListener(AdEventType.CLOSED, () => {
-        isAdLoadedRef.current = false;
-        try {
-          if (AppOpenAdManager.isPlayingGame()) {
+    function finish(shown: boolean) {
+      release?.(shown);
+      release = null;
+      ad?.removeAllListeners();
+      ad = null;
+      const callback = onDismiss;
+      onDismiss = undefined;
+      if (active) {
+        if (shown && lockLandscapeOnDismiss) {
+          try {
             Orientation.lockToLandscape();
+          } catch {
+            // The result screen remains usable if orientation cannot be restored.
           }
-        } catch {
-          // safe fallback
         }
-        pendingCallbackRef.current?.();
-        pendingCallbackRef.current = null;
-        loadAd(); // Preload next ad immediately
-      });
+        callback?.();
+        if (shown) {
+          preload();
+        }
+      }
+    }
 
-      ad.load();
-      interstitialRef.current = ad;
-    } catch {
-      isAdLoadedRef.current = false;
+    function preload() {
+      if (ad || !useAdsPrivacy.getState().canRequestAds) {
+        return;
+      }
+      try {
+        ad = InterstitialAd.createForAdRequest(APP_UNIT_ID);
+        ad.addAdEventListener(AdEventType.CLOSED, () => finish(true));
+        ad.addAdEventListener(AdEventType.ERROR, () => finish(false));
+        ad.load();
+      } catch {
+        finish(false);
+      }
+    }
+
+    preload();
+    show.current = callback => {
+      if (!ad?.loaded) {
+        preload();
+        callback();
+        return;
+      }
+
+      transitions += 1;
+      const intervalMet = transitionInterval <= 1 || transitions >= transitionInterval;
+      const cooldownMet = lastShownAt === 0 || Date.now() - lastShownAt >= cooldownSeconds * 1000;
+      if (intervalMet && cooldownMet) {
+        const acquired = acquireFullscreenAd(true);
+        if (acquired) {
+          release = acquired;
+          onDismiss = callback;
+          lastShownAt = Date.now();
+          transitions = 0;
+          try {
+            ad.show().catch(() => finish(false));
+          } catch {
+            finish(false);
+          }
+          return;
+        }
+      }
+      callback();
+    };
+
+    return () => {
+      active = false;
+      show.current = null;
+      onDismiss?.();
+      onDismiss = undefined;
+      if (!release) {
+        ad?.removeAllListeners();
+      }
+    };
+  }, [enabled, cooldownSeconds, transitionInterval, lockLandscapeOnDismiss]);
+
+  const showNaturalAd = useCallback((onDismiss: () => void) => {
+    if (show.current) {
+      show.current(onDismiss);
+    } else {
+      onDismiss();
     }
   }, []);
 
-  // ── Mount / unmount ─────────────────────────────────────────────────────────
-  useEffect(() => {
-    loadAd();
-    return () => {
-      pendingCallbackRef.current = null;
-      interstitialRef.current = null;
-    };
-  }, [loadAd]);
-
-  // ── Show Ad with Natural Frequency Capping & Low Disturbance ────────────────
-  const showNaturalAd = useCallback(
-    async (onDismiss?: () => void) => {
-      // 1. Premium users are 100% ad-free
-      const isPremium = await checkIsPremiumUser();
-      if (isPremium) {
-        onDismiss?.();
-        return;
-      }
-
-      globalTransitionCount++;
-      const now = Date.now();
-      const timeSinceLastAd = now - globalLastAdTimestamp;
-      const cooldownMs = cooldownSeconds * 1000;
-
-      // Natural Pacing & Less Disturbance criteria:
-      // At least 3 transitions (levels/retries) AND at least cooldownSeconds (80s)
-      const shouldTrigger =
-        globalTransitionCount >= transitionInterval &&
-        timeSinceLastAd >= cooldownMs &&
-        isAdLoadedRef.current &&
-        interstitialRef.current;
-
-      if (shouldTrigger) {
-        globalTransitionCount = 0;
-        globalLastAdTimestamp = now;
-        pendingCallbackRef.current = onDismiss ?? null;
-        try {
-          interstitialRef.current!.show();
-        } catch {
-          pendingCallbackRef.current?.();
-          pendingCallbackRef.current = null;
-        }
-      } else {
-        // Less disturbance: seamlessly continue game with zero delay
-        onDismiss?.();
-      }
-    },
-    [transitionInterval, cooldownSeconds]
-  );
-
-  const showAd = useCallback(
-    async (onDismiss?: () => void) => {
-      const isPremium = await checkIsPremiumUser();
-      if (isPremium) {
-        onDismiss?.();
-        return;
-      }
-
-      pendingCallbackRef.current = onDismiss ?? null;
-      if (isAdLoadedRef.current && interstitialRef.current) {
-        globalLastAdTimestamp = Date.now();
-        try {
-          interstitialRef.current.show();
-        } catch {
-          pendingCallbackRef.current?.();
-          pendingCallbackRef.current = null;
-        }
-      } else {
-        pendingCallbackRef.current?.();
-        pendingCallbackRef.current = null;
-      }
-    },
-    []
-  );
-
-  return {
-    showNaturalAd,
-    showAd,
-    get isAdLoaded() {
-      return isAdLoadedRef.current;
-    },
-  };
+  return {showNaturalAd};
 }
 
-// ─── Legacy Generic Hook (Backward Compatible) ────────────────────────────────
-export function useInterstitialAd() {
-  return useGameInterstitialAd();
+export function useGameInterstitialAd({
+  transitionInterval = 4, cooldownSeconds = 90,
+}: {transitionInterval?: number; cooldownSeconds?: number} = {}) {
+  return useInterstitialAd({
+    transitionInterval: Math.max(2, transitionInterval),
+    cooldownSeconds,
+    lockLandscapeOnDismiss: true,
+  });
 }
-export default useGameInterstitialAd;
+
+export function useCategoryInterstitialAd({
+  transitionInterval = 1, cooldownSeconds = 45,
+}: {transitionInterval?: number; cooldownSeconds?: number} = {}) {
+  return useInterstitialAd({
+    transitionInterval,
+    cooldownSeconds,
+    lockLandscapeOnDismiss: false,
+  });
+}
+
+export function useWallpaperInterstitialAd({
+  transitionInterval = 1, cooldownSeconds = 60,
+}: {transitionInterval?: number; cooldownSeconds?: number} = {}) {
+  return useInterstitialAd({
+    transitionInterval,
+    cooldownSeconds,
+    lockLandscapeOnDismiss: false,
+  });
+}

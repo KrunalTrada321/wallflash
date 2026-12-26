@@ -1,5 +1,6 @@
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import {useIsFocused, useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
 import {
   View,
   Text,
@@ -27,25 +28,47 @@ import PrimeCategories from "../Screens/PrimeCategories";
 import LinearGradient from "react-native-linear-gradient";
 import { colors } from "../Styling/colors";
 import PremiumCard from "./PremiumCard";
-import { checkTempPremiumStatus, initRewardedPremiumAd, showRewardedPremiumAd, TEMP_PREMIUM_KEY } from "./RewardedPremiumAd";
+import { checkTempPremiumStatus, useRewardedPremiumAd, TEMP_PREMIUM_KEY } from "./RewardedPremiumAd";
 import GameSound from "../Utils/GameSoundEffects";
 
 const PREMIUM_PRODUCT_ID = "premium_wallpapers_product";
+type PremiumTab = RouteProp<{
+  Premium: {selectedWallpaper?: {imageUri: string; images: string[]; initialIndex: number}} | undefined;
+}, 'Premium'>;
 
 const PremiumWrapper = () => {
+  const focused = useIsFocused();
+  const navigation = useNavigation<any>();
+  const {selectedWallpaper} = useRoute<PremiumTab>().params ?? {};
   const [isLoading, setIsLoading] = useState(true);
   const [isPurchased, setIsPurchased] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [isFromPlayStore, setIsFromPlayStore] = useState(true);
   const [hasTempPremium, setHasTempPremium] = useState(false);
+  const onPremiumUnlocked = useCallback(() => {
+    setHasTempPremium(true);
+    GameSound.playPremiumUnlocked();
+  }, []);
+  const reward = useRewardedPremiumAd(
+    focused && !isLoading && isFromPlayStore && !isPurchased && !hasTempPremium,
+    onPremiumUnlocked,
+  );
 
   let purchaseUpdateSub: any = null;
   let purchaseErrorSub: any = null;
 
-  const refreshTempPremium = async () => {
-    const active = await checkTempPremiumStatus();
-    setHasTempPremium(active);
-  };
+  useEffect(() => {
+    if (focused && (isPurchased || hasTempPremium) && selectedWallpaper) {
+      navigation.setParams({selectedWallpaper: undefined});
+      navigation.navigate('FullImageScreen', selectedWallpaper);
+    }
+  }, [focused, hasTempPremium, isPurchased, navigation, selectedWallpaper]);
+
+  useEffect(() => {
+    if (focused) {
+      checkTempPremiumStatus().then(setHasTempPremium).catch(() => {});
+    }
+  }, [focused]);
 
 
   useEffect(() => {
@@ -178,37 +201,6 @@ const PremiumWrapper = () => {
   }, []);
 
 
-  // ✅ FIX: Check temp premium status on mount AND initialize ad
-  useEffect(() => {
-    const checkInitialTempStatus = async () => {
-      const isActive = await checkTempPremiumStatus();
-      setHasTempPremium(isActive);
-    };
-
-    checkInitialTempStatus();
-
-    initRewardedPremiumAd(() => {
-      setHasTempPremium(true);
-      GameSound.playPremiumUnlocked();
-    });
-  }, []);
-
-
-
-
-
-
-
-  const handleWatchAdUnlock = () => {
-    showRewardedPremiumAd();
-
-    // 🔥 force re-check after ad closes
-    setTimeout(() => {
-      refreshTempPremium();
-    }, 500);
-  };
-
-
   const handlePurchase = async () => {
     try {
       await requestPurchase({ skus: [PREMIUM_PRODUCT_ID] });
@@ -285,7 +277,8 @@ const PremiumWrapper = () => {
       <PremiumCard
         price={products.length > 0 ? products[0].localizedPrice : undefined}
         onPurchasePress={handlePurchase}
-        onWatchAdPress={handleWatchAdUnlock}
+        onWatchAdPress={reward.watch}
+        adStatus={reward.status}
       />
     </View>
   );

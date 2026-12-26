@@ -1,3 +1,4 @@
+import {indexPositions, nearbyIndices, type SpatialGrid} from './spatialGrid';
 import supercars from './supercars.json';
 import {pedestrianPose, PEDESTRIAN_COUNT} from './pedestrians';
 import {cameraClearance, freeSpace, groundHeight, isInsideGalleria, pointClearOfVehicles, settleAircraft, type TrafficCar, type TrafficPosition} from './simulation';
@@ -30,7 +31,8 @@ export function createPeople() {
 type Person = ReturnType<typeof createPeople>[number];
 
 export function updatePerson(person: Person, index: number, dt: number, playerX: number, playerZ: number, onFoot: boolean, worldTime: number,
-  mayCounter = false, traffic: readonly TrafficPosition[] = [], personal: TrafficPosition | null = null) {
+  mayCounter = false, traffic: readonly TrafficPosition[] = [], personal: TrafficPosition | null = null,
+  trafficGrid?: SpatialGrid, vehicleRange = 0) {
   'worklet';
   if (person.child) {
     if (person.running) {
@@ -84,7 +86,8 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
   if (person.recoil > 0) {
     const x = person.x - Math.sin(person.yaw) * dt * 0.85;
     const z = person.z - Math.cos(person.yaw) * dt * 0.85;
-    if (freeSpace(x, z, 0.3) && pointClearOfVehicles(x, z, person.x, person.z, traffic, personal)) {
+    if (freeSpace(x, z, 0.3) && pointClearOfVehicles(x, z, person.x, person.z, traffic, personal,
+      trafficGrid ? nearbyIndices(trafficGrid, x, z, vehicleRange) : undefined)) {
       person.x = x;
       person.z = z;
     }
@@ -116,7 +119,9 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
       const sidestep = person.recovery > 0 && distance > 0.8 ? dt * 1.22 * side / distance : 0;
       const sx = person.x + dz * sidestep;
       const sz = person.z - dx * sidestep;
-      person.moving = sidestep !== 0 && freeSpace(sx, sz, 0.3) && pointClearOfVehicles(sx, sz, person.x, person.z, traffic, personal);
+      person.moving = sidestep !== 0 && freeSpace(sx, sz, 0.3) &&
+        pointClearOfVehicles(sx, sz, person.x, person.z, traffic, personal,
+          trafficGrid ? nearbyIndices(trafficGrid, sx, sz, vehicleRange) : undefined);
       if (person.moving) { person.x = sx; person.z = sz; }
       person.running = false;
       person.yaw = Math.atan2(dx, dz);
@@ -166,11 +171,16 @@ export function updatePerson(person: Person, index: number, dt: number, playerX:
   const move = Math.min(1, dt * speed / length);
   const nextX = person.x + xDelta * move;
   const nextZ = person.z + zDelta * move;
-  if (nextX !== person.x && freeSpace(nextX, person.z, 0.3) && pointClearOfVehicles(nextX, person.z, person.x, person.z, traffic, personal)) {
+  const nearbyTraffic = trafficGrid
+    ? nearbyIndices(trafficGrid, person.x, person.z, vehicleRange + length * move)
+    : undefined;
+  if (nextX !== person.x && freeSpace(nextX, person.z, 0.3) &&
+    pointClearOfVehicles(nextX, person.z, person.x, person.z, traffic, personal, nearbyTraffic)) {
     person.moving = person.x !== nextX;
     person.x = nextX;
   }
-  if (nextZ !== person.z && freeSpace(person.x, nextZ, 0.3) && pointClearOfVehicles(person.x, nextZ, person.x, person.z, traffic, personal)) {
+  if (nextZ !== person.z && freeSpace(person.x, nextZ, 0.3) &&
+    pointClearOfVehicles(person.x, nextZ, person.x, person.z, traffic, personal, nearbyTraffic)) {
     person.moving = person.moving || person.z !== nextZ;
     person.z = nextZ;
   }
@@ -372,10 +382,11 @@ export function createTraffic() {
 type Traffic = ReturnType<typeof createTraffic>;
 
 export function updateTraffic(traffic: Traffic, dt: number, playerX: number, playerZ: number, parkedX: number, parkedZ: number,
-  walking: boolean, crossing?: {x: number; z: number}, people: readonly Person[] = [], time = 0) {
+  walking: boolean, crossing?: {x: number; z: number}, people: readonly Person[] = [], time = 0, peopleGrid?: SpatialGrid) {
   'worklet';
   const runtime = globalThis as typeof globalThis & {openCityTrafficRoutes?: typeof routes};
   const localRoutes = runtime.openCityTrafficRoutes ??= JSON.parse(trafficRoutesJson) as typeof routes;
+  if (peopleGrid) indexPositions(peopleGrid, people);
   for (let index = 0; index < traffic.length; index += 1) {
     const car = traffic[index];
     if (index >= FIRST_PUBLIC_PLANE_INDEX && car.state !== 'claimed') {
@@ -446,7 +457,10 @@ export function updateTraffic(traffic: Traffic, dt: number, playerX: number, pla
       const ahead = dx * fx + dz * fz;
       if (ahead > 0 && Math.abs(dx * fz - dz * fx) < 2.9) clearance = Math.min(clearance, ahead);
     }
-    for (const person of people) {
+    const nearbyPeople = peopleGrid ? nearbyIndices(peopleGrid, car.x, car.z, 14) : undefined;
+    const candidateCount = nearbyPeople ? nearbyPeople.length : people.length;
+    for (let candidate = 0; candidate < candidateCount; candidate += 1) {
+      const person = people[nearbyPeople ? nearbyPeople[candidate] : candidate];
       if (person.health <= 0 || Math.abs(person.x - car.x) > 14 || Math.abs(person.z - car.z) > 14) continue;
       const px = person.x - car.x; const pz = person.z - car.z;
       const ahead = px * fx + pz * fz;

@@ -1,94 +1,61 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { View, FlatList, Image, TouchableOpacity, StyleSheet, Text } from 'react-native';
+import React from 'react';
+import { View, FlatList, Image, TouchableOpacity, StyleSheet, Text, type ImageSourcePropType } from 'react-native';
 import { scale } from 'react-native-size-matters';
 import { colors } from '../Styling/colors';
 import { useNavigation } from '@react-navigation/native';
-import { useGameInterstitialAd } from '../Components/Useinterstitialad';
 import LinearGradient from 'react-native-linear-gradient';
+import {PREMIUM_WALLPAPER_COLLECTIONS, type PremiumWallpaperCollection} from '../API/ApiHelper';
 import SqareAd from '../Components/SqareAd';
-import { BannerAdSize } from 'react-native-google-mobile-ads';
+import {useCategoryInterstitialAd} from '../Components/Useinterstitialad';
 
-interface PrimeCategoryItem {
-  id: string;
-  name: string;
-  title: string;
-  image: any;
-}
-
-type PrimeCategoryFeedItem =
-  | { type: 'category'; data: PrimeCategoryItem }
-  | { type: 'ad'; id: string };
-
-const categories: PrimeCategoryItem[] = [
-  { id: '1', name: 'PrimeGod', title: 'God', image: require('../assets/category/God.jpg') },
-  { id: '2', name: 'PrimeCars', title: 'Cars', image: require('../assets/category/Cars.jpg') },
-  { id: '3', name: 'PrimeAnime', title: 'Anime', image: require('../assets/category/Anime.jpg') },
-  { id: '4', name: 'PrimeDark', title: 'Dark', image: require('../assets/category/Dark.jpg') },
-  { id: '5', name: 'PrimeGirls', title: 'Girls', image: require('../assets/category/Girls.jpg') },
-  { id: '6', name: 'PrimeMen', title: 'Men', image: require('../assets/category/Men.jpg') },
-  { id: '7', name: 'PrimeNature', title: 'Nature', image: require('../assets/category/Nature.jpg') },
-  { id: '8', name: 'PrimeQuotes', title: 'Quotes', image: require('../assets/category/Quotes.jpg') },
-  { id: '9', name: 'PrimeStock', title: 'Stock', image: require('../assets/category/Stock.jpg') },
-  { id: '10', name: 'PrimeSuperheroes', title: 'Superheroes', image: require('../assets/category/Superheroes.jpg') },
-];
+const categoryCovers: Record<PremiumWallpaperCollection, ImageSourcePropType> = {
+  PrimeGod: require('../assets/category/God.jpg'),
+  PrimeCars: require('../assets/category/Cars.jpg'),
+  PrimeAnime: require('../assets/category/Anime.jpg'),
+  PrimeDark: require('../assets/category/Dark.jpg'),
+  PrimeGirls: require('../assets/category/Girls.jpg'),
+  PrimeMen: require('../assets/category/Men.jpg'),
+  PrimeNature: require('../assets/category/Nature.jpg'),
+  PrimeQuotes: require('../assets/category/Quotes.jpg'),
+  PrimeStock: require('../assets/category/Stock.jpg'),
+  PrimeSuperheroes: require('../assets/category/Superheroes.jpg'),
+};
 
 const PrimeCategories = () => {
   const navigation = useNavigation<any>();
-  const { showNaturalAd } = useGameInterstitialAd({ transitionInterval: 2, cooldownSeconds: 40 });
-
-  // Exactly 2 Square Ads in Prime Categories: after Category 3 (index 2) and after Category 7 (index 6)
-  const feedItems = useMemo<PrimeCategoryFeedItem[]>(() => {
-    const list: PrimeCategoryFeedItem[] = [];
-    categories.forEach((cat, index) => {
-      list.push({ type: 'category', data: cat });
-      if (index === 2) {
-        list.push({ type: 'ad', id: 'prime-square-ad-1' });
-      } else if (index === 6) {
-        list.push({ type: 'ad', id: 'prime-square-ad-2' });
-      }
-    });
-    return list;
-  }, []);
+  const {showNaturalAd} = useCategoryInterstitialAd();
 
   const handleCategoryPress = (categoryName: string, title: string) => {
-    // Show interstitial between transitions naturally (never interrupt user while browsing images)
     showNaturalAd(() => {
       navigation.navigate('PrimeImages', { categoryName, title });
     });
   };
 
-  const renderItem = ({ item }: { item: PrimeCategoryFeedItem }) => {
-    if (item.type === 'ad') {
-      return (
-        <View style={styles.adContainer}>
-          <SqareAd size={BannerAdSize.MEDIUM_RECTANGLE} />
-        </View>
-      );
-    }
-
-    const cat = item.data;
+  const renderItem = ({ item: categoryName, index }: { item: PremiumWallpaperCollection; index: number }) => {
+    const title = categoryName.slice('Prime'.length);
     return (
-      <TouchableOpacity
-        activeOpacity={0.8}
-        style={styles.itemContainer}
-        onPress={() => handleCategoryPress(cat.name, cat.title)}
-      >
-        <Image resizeMode="contain" source={cat.image} style={styles.image} />
-
-        <View style={styles.ribbonWrapper}>
-          <Text style={styles.ribbonText}>PREMIUM</Text>
-        </View>
-      </TouchableOpacity>
+      <View>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Premium ${title}`}
+          activeOpacity={0.8}
+          style={styles.itemContainer}
+          onPress={() => handleCategoryPress(categoryName, title)}
+        >
+          <Image resizeMode="contain" source={categoryCovers[categoryName]} style={styles.image} />
+        </TouchableOpacity>
+        {index === 4 && <SqareAd />}
+      </View>
     );
   };
 
   return (
     <View style={styles.container}>
       <FlatList
-        data={feedItems}
+        data={PREMIUM_WALLPAPER_COLLECTIONS}
         renderItem={renderItem}
         showsVerticalScrollIndicator={false}
-        keyExtractor={(item) => (item.type === 'ad' ? item.id : item.data.id)}
+        keyExtractor={item => item}
         ListHeaderComponent={() => (
           <LinearGradient
             colors={['#FF0844', '#FF5F6D']}
@@ -129,35 +96,6 @@ const styles = StyleSheet.create({
   image: {
     height: scale(200),
     borderRadius: scale(20),
-  },
-  ribbonWrapper: {
-    position: 'absolute',
-    top: scale(20),
-    left: -45, // shift left to make strip effect
-    backgroundColor: '#FFD700',
-    paddingVertical: 2,
-    paddingHorizontal: 50,
-    transform: [{ rotate: '-45deg' }],
-    justifyContent: 'flex-start',
-    alignItems: 'flex-start',
-    shadowColor: '#000',
-    shadowOffset: { width: 1, height: 1 },
-    shadowOpacity: 0.3,
-    shadowRadius: 2,
-    elevation: 3,
-  },
-  ribbonText: {
-    color: colors.primary,
-    fontWeight: 'bold',
-    textAlign: 'left',
-    alignSelf: 'flex-start',
-    fontSize: scale(10),
-    letterSpacing: 1,
-  },
-  adContainer: {
-    marginVertical: scale(8),
-    width: '100%',
-    alignItems: 'center',
   },
   banner: {
     padding: scale(15),

@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import {WallpaperImage, WallpaperSkeleton} from '../Components/WallpaperImage';
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
-  Image,
   StyleSheet,
   Dimensions,
   TouchableOpacity,
@@ -32,95 +32,41 @@ import LinearGradient from "react-native-linear-gradient";
 import GameSound from "../Utils/GameSoundEffects";
 import FavoritesManager from "../Utils/FavoritesManager";
 import { wallpaper, type WallpaperTarget } from "../Utils/Wallpaper";
-import FullPreviewBannerAd from "../Components/FullPreviewBannerAd";
-import { checkIsPremiumUser, useGameInterstitialAd } from "../Components/Useinterstitialad";
+import { useWallpaperInterstitialAd } from "../Components/Useinterstitialad";
+import FullVideoScreen from "./FullVideoScreen";
+import type { LiveWallpaper } from "../API/ApiHelper";
 
 const { width, height } = Dimensions.get("window");
 const ParallaxPreview = Platform.OS === "android"
   ? requireNativeComponent<ViewProps & { imagePath: string; active: boolean }>("WallFlashParallaxPreview")
   : null;
 
-type SlideItem =
-  | { type: 'image'; uri: string; originalIndex: number }
-  | { type: 'ad'; id: string };
-
 const FullImageScreen = () => {
+  const route = useRoute<{ key: string; name: string; params?: { liveWallpaper?: LiveWallpaper } }>();
+  return route.params?.liveWallpaper ? <FullVideoScreen /> : <ImageWallpaperScreen />;
+};
+
+const ImageWallpaperScreen = () => {
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const route = useRoute<any>();
+  const { showNaturalAd } = useWallpaperInterstitialAd();
   const { imageUri, images = [], initialIndex = 0, onLoadMore } = route.params || {};
 
-  const [localImages, setLocalImages] = useState(images);
+  const [localImages, setLocalImages] = useState<string[]>(images);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
-  const [isPremium, setIsPremium] = useState(false);
   const [screenHeight, setScreenHeight] = useState(height);
-  const { showNaturalAd } = useGameInterstitialAd({ transitionInterval: 1, cooldownSeconds: 35 });
-
-  useEffect(() => {
-    checkIsPremiumUser().then(setIsPremium);
-  }, []);
 
   const safeInitialIndex =
     typeof initialIndex === "number" && initialIndex >= 0 && initialIndex < images.length
       ? initialIndex
       : (imageUri && images.length > 0 && images.indexOf(imageUri) >= 0 ? images.indexOf(imageUri) : 0);
 
-  // Build slide items: after every 8 wallpaper images, insert a Native Ad
-  const buildSlides = useCallback(
-    (imageList: string[], premium: boolean): SlideItem[] => {
-      if (premium || !imageList || imageList.length === 0) {
-        return (imageList || []).map((uri, idx) => ({
-          type: 'image',
-          uri,
-          originalIndex: idx,
-        }));
-      }
-
-      const result: SlideItem[] = [];
-      let imageCounter = 0;
-
-      for (let i = 0; i < imageList.length; i++) {
-        // After every 8 images, insert a Native Ad slide
-        if (imageCounter > 0 && imageCounter % 8 === 0) {
-          result.push({
-            type: 'ad',
-            id: `full-ad-${i}`,
-          });
-        }
-
-        result.push({
-          type: 'image',
-          uri: imageList[i],
-          originalIndex: i,
-        });
-        imageCounter++;
-      }
-
-      return result;
-    },
-    []
-  );
-
-  const slides = useMemo(() => {
-    return buildSlides(localImages, isPremium);
-  }, [localImages, isPremium, buildSlides]);
-
-  const initialSlideIndex = useMemo(() => {
-    if (isPremium) return safeInitialIndex;
-    const computed = safeInitialIndex + Math.floor(safeInitialIndex / 8);
-    return Math.max(0, Math.min(computed, (slides.length || 1) - 1));
-  }, [safeInitialIndex, isPremium, slides.length]);
-
-  const [currentIndex, setCurrentIndex] = useState(initialSlideIndex);
-  const currentSlide = slides[currentIndex];
-  const isAdActive = currentSlide?.type === 'ad';
-  const currentImageUri: string =
-    currentSlide && currentSlide.type === 'image'
-      ? currentSlide.uri
-      : (localImages[safeInitialIndex] || localImages[0] || imageUri || '');
-
-  const scrollX = useRef(new Animated.Value(initialSlideIndex * width)).current;
+  const [currentIndex, setCurrentIndex] = useState(safeInitialIndex);
+  const currentImageUri: string = localImages[currentIndex] || localImages[safeInitialIndex] ||
+    localImages[0] || imageUri || '';
+  const scrollX = useRef(new Animated.Value(safeInitialIndex * width)).current;
 
 
   const [isLiked, setIsLiked] = useState<boolean>(() => {
@@ -208,7 +154,7 @@ const FullImageScreen = () => {
   const wallpaperBusy = useRef(false);
   const [conversionUri, setConversionUri] = useState<string | null>(null);
   const [parallaxPreview, setParallaxPreview] = useState<{ uri: string; path: string } | null>(null);
-  const is3D = !isAdActive && !!conversionUri && conversionUri === currentImageUri;
+  const is3D = !!conversionUri && conversionUri === currentImageUri;
   const parallaxPath = is3D && parallaxPreview?.uri === currentImageUri ? parallaxPreview.path : null;
   const [showTutorial, setShowTutorial] = useState(false);
 
@@ -249,7 +195,7 @@ const FullImageScreen = () => {
 
   const renderImage = (uri: string, active: boolean) => (
     <>
-      <Image source={{ uri }} style={{ width, height: screenHeight }} resizeMode="cover" />
+      <WallpaperImage uri={uri} style={{ width, height: screenHeight }} />
       {ParallaxPreview && active && parallaxPath && (
         <View pointerEvents="none" style={StyleSheet.absoluteFillObject}>
           <ParallaxPreview style={StyleSheet.absoluteFillObject} imagePath={parallaxPath} active={isFocused} />
@@ -486,10 +432,7 @@ const FullImageScreen = () => {
             type: "success",
             style: { borderRadius: 15, marginTop: scale(40), marginHorizontal: scale(20) },
           });
-          // High-intent action: show interstitial with 35s cooldown
-          setTimeout(() => {
-            showNaturalAd();
-          }, 300);
+          showNaturalAd(() => {});
 
         })
         .catch((err) => {
@@ -531,10 +474,7 @@ const FullImageScreen = () => {
         type: "success",
         style: { borderRadius: 15, marginTop: scale(40), marginHorizontal: scale(20) },
       });
-      // High-intent action: show interstitial with 35s cooldown
-      setTimeout(() => {
-        showNaturalAd();
-      }, 300);
+      showNaturalAd(() => {});
 
     } catch (error) {
       showMessage({
@@ -574,16 +514,16 @@ const FullImageScreen = () => {
         }
       }}
     >
-      {slides.length > 0 ? (
+      {localImages.length > 0 ? (
         <Animated.FlatList
-          data={slides}
+          data={localImages}
           extraData={parallaxPath}
           horizontal
           pagingEnabled
           scrollEnabled={!isSettingWallpaper}
-          initialScrollIndex={initialSlideIndex}
+          initialScrollIndex={safeInitialIndex}
           showsHorizontalScrollIndicator={false}
-          keyExtractor={(item, index) => (item.type === 'ad' ? item.id : `${item.uri}-${index}`)}
+          keyExtractor={(item, index) => `${item}-${index}`}
           getItemLayout={(data, index) => ({ length: width, offset: width * index, index })}
           onScrollToIndexFailed={() => {}}
           onScroll={Animated.event(
@@ -592,7 +532,7 @@ const FullImageScreen = () => {
           )}
           onMomentumScrollEnd={(event) => {
             const index = Math.round(event.nativeEvent.contentOffset.x / width);
-            if (index >= 0 && index < slides.length && index !== currentIndex) {
+            if (index >= 0 && index < localImages.length && index !== currentIndex) {
               setCurrentIndex(index);
               setParallaxPreview(null);
               setConversionUri(null);
@@ -603,7 +543,7 @@ const FullImageScreen = () => {
               setIsLoadingMore(true);
               const newImages = await onLoadMore();
               if (newImages && newImages.length > 0) {
-                setLocalImages((prev: any) => [...prev, ...newImages]);
+                setLocalImages(prev => [...prev, ...newImages]);
               } else {
                 setHasMore(false);
               }
@@ -613,18 +553,10 @@ const FullImageScreen = () => {
           onEndReachedThreshold={0.5}
           ListFooterComponent={() => 
             isLoadingMore ? (
-              <View style={{ width, height: screenHeight, justifyContent: 'center', alignItems: 'center' }}>
-                <ActivityIndicator size="large" color={colors.white} />
-              </View>
+              <WallpaperSkeleton style={{width, height: screenHeight}} />
             ) : null
           }
           renderItem={({ item, index }) => {
-            if (item.type === 'ad') {
-              return (
-                <FullPreviewBannerAd width={width} height={screenHeight} />
-              );
-            }
-
             const inputRange = [
               (index - 1) * width,
               index * width,
@@ -677,7 +609,7 @@ const FullImageScreen = () => {
                       elevation: 15,
                     }}
                   >
-                    {renderImage(item.uri, index === currentIndex)}
+                    {renderImage(item, index === currentIndex)}
                   </Animated.View>
                 </View>
               </TouchableWithoutFeedback>
@@ -716,20 +648,16 @@ const FullImageScreen = () => {
       )}
 
       {/* Dynamic gradients for visibility on white/bright backgrounds */}
-      {!isAdActive && (
-        <LinearGradient
-          colors={['rgba(0,0,0,0.5)', 'transparent']}
-          style={styles.topGradient}
-          pointerEvents="none"
-        />
-      )}
-      {!isAdActive && (
-        <LinearGradient
-          colors={['transparent', 'rgba(0,0,0,0.6)']}
-          style={styles.bottomGradient}
-          pointerEvents="none"
-        />
-      )}
+      <LinearGradient
+        colors={['rgba(0,0,0,0.5)', 'transparent']}
+        style={styles.topGradient}
+        pointerEvents="none"
+      />
+      <LinearGradient
+        colors={['transparent', 'rgba(0,0,0,0.6)']}
+        style={styles.bottomGradient}
+        pointerEvents="none"
+      />
 
       <TouchableOpacity activeOpacity={0.65} style={styles.backButton} onPress={() => navigation.goBack()}>
         <View style={styles.iconContainer}>
@@ -737,7 +665,7 @@ const FullImageScreen = () => {
         </View>
       </TouchableOpacity>
 
-      {!isAdActive && !!currentImageUri && ParallaxPreview && wallpaper?.prepareParallaxImage && (
+      {!!currentImageUri && ParallaxPreview && wallpaper?.prepareParallaxImage && (
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityState={{ busy: is3D && !parallaxPath, selected: is3D, disabled: isSettingWallpaper }}
@@ -753,56 +681,52 @@ const FullImageScreen = () => {
         </TouchableOpacity>
       )}
 
-      {!isAdActive && (
-        <TouchableOpacity activeOpacity={0.65} style={styles.heartButton} onPress={toggleLike}>
-          <View style={styles.iconContainer}>
-            <Ionicons name={isLiked ? "heart" : "heart-outline"} size={scale(25)} color={isLiked ? '#53D7F7' : colors.white} />
+      <TouchableOpacity activeOpacity={0.65} style={styles.heartButton} onPress={toggleLike}>
+
+      <View style={styles.iconContainer}>
+        <Ionicons name={isLiked ? "heart" : "heart-outline"} size={scale(25)} color={isLiked ? '#53D7F7' : colors.white} />
+      </View>
+    </TouchableOpacity>
+
+
+
+      <View
+        style={styles.setWallpaperButton}
+        onLayout={onButtonContainerLayout}
+      >
+        {wallpaper && <Animated.View style={{ transform: [{ scale: buttonScale }] }}>
+          <View onLayout={onSetWallpaperBtnLayout}>
+            <TouchableOpacity
+              activeOpacity={0.60}
+              onPress={is3D ? () => setWallpaper() : showPopup}
+              disabled={isSettingWallpaper || !currentImageUri || (is3D && !parallaxPath)}
+            >
+              <View style={styles.glassButton}>
+                {isSettingWallpaper ? (
+                  <View style={{ flexDirection: "row" }}>
+                    <Text style={{ color: colors.white, fontSize: scale(18), fontWeight: 'bold', paddingRight: scale(5) }}>Applying</Text>
+                    <ActivityIndicator size="small" color={colors.white} />
+                  </View>
+                ) : (
+                  <Text style={{ color: colors.white, fontSize: scale(18), fontWeight: 'bold' }}>
+                    {is3D ? (parallaxPath ? "Set 3D Wallpaper" : "Preparing 3D…") : "Set Wallpaper"}
+                  </Text>
+                )}
+              </View>
+            </TouchableOpacity>
+          </View>
+        </Animated.View>}
+
+        <TouchableOpacity activeOpacity={0.60} onPress={downloadImage} disabled={isDownloading}>
+          <View style={[styles.glassButton, { marginLeft: scale(10), paddingHorizontal: scale(12) }]}>
+            {isDownloading ? (
+              <ActivityIndicator size="small" color={colors.white} />
+            ) : (
+              <MaterialCommunityIcons name="download" size={scale(24)} color={colors.white} />
+            )}
           </View>
         </TouchableOpacity>
-      )}
-
-
-
-      {!isAdActive && (
-        <View 
-          style={styles.setWallpaperButton}
-          onLayout={onButtonContainerLayout}
-        >
-          {wallpaper && <Animated.View style={{ transform: [{ scale: buttonScale }] }}>
-            <View onLayout={onSetWallpaperBtnLayout}>
-              <TouchableOpacity
-                activeOpacity={0.60}
-                onPress={is3D ? () => setWallpaper() : showPopup}
-                disabled={isSettingWallpaper || !currentImageUri || (is3D && !parallaxPath)}
-              >
-                <View style={styles.glassButton}>
-                  {isSettingWallpaper ? (
-                    <View style={{ flexDirection: "row" }}>
-                      <Text style={{ color: colors.white, fontSize: scale(18), fontWeight: 'bold', paddingRight: scale(5) }}>Applying</Text>
-                      <ActivityIndicator size="small" color={colors.white} />
-                    </View>
-                  ) : (
-                    <Text style={{ color: colors.white, fontSize: scale(18), fontWeight: 'bold' }}>
-                      {is3D ? (parallaxPath ? "Set 3D Wallpaper" : "Preparing 3D…") : "Set Wallpaper"}
-                    </Text>
-                  )}
-                </View>
-              </TouchableOpacity>
-            </View>
-          </Animated.View>}
-
-          <TouchableOpacity activeOpacity={0.60} onPress={downloadImage} disabled={isDownloading}>
-            <View style={[styles.glassButton, { marginLeft: scale(10), paddingHorizontal: scale(12) }]}>
-              {isDownloading ? (
-                <ActivityIndicator size="small" color={colors.white} />
-              ) : (
-                <MaterialCommunityIcons name="download" size={scale(24)} color={colors.white} />
-              )}
-            </View>
-          </TouchableOpacity>
-        </View>
-      )}
-
+      </View>
 
       <View 
         style={styles.modalOverlay} 

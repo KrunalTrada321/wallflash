@@ -7,21 +7,27 @@ import {openCityTypography} from './typography';
 
 const cover = require('../../assets/game/open-city/open_city_loading.jpg');
 
+export type OpenCitySession = 'boot' | 'lobby' | 'loading' | 'playing';
+
 type Props = {
+  phase: Exclude<OpenCitySession, 'playing'>;
   assets: number;
   ready: boolean;
   failed: boolean;
+  continuing: boolean;
+  onLobbyReady: () => void;
+  play: () => void;
   finish: () => void;
   retry: () => void;
   back: () => void;
 };
 
-export default function CityLoading({assets, ready, failed, finish, retry, back}: Props) {
+export default function CityLoading({phase, assets, ready, failed, continuing, onLobbyReady, play, finish, retry, back}: Props) {
   const drift = useRef(new Animated.Value(0)).current;
   const intro = useRef(new Animated.Value(0)).current;
   const progress = useRef(new Animated.Value(0)).current;
   const fraction = ready ? 1 : Math.min(0.92, 0.06 + assets / CITY_ASSET_COUNT * 0.86);
-  const status = failed ? 'The city couldn’t load.' :
+  const status = phase === 'boot' ? 'Opening Open City' : failed ? 'The city couldn’t load.' :
     ready ? 'Ready to explore' : assets >= CITY_ASSET_COUNT ? 'Starting the scene' :
       assets >= 3 ? 'Preparing cars and characters' : 'Loading streets and buildings';
 
@@ -41,14 +47,12 @@ export default function CityLoading({assets, ready, failed, finish, retry, back}
   }, [fraction, progress]);
 
   useEffect(() => {
-    if (!ready) return;
-    const reveal = setTimeout(finish, 250);
-    return () => clearTimeout(reveal);
-  }, [ready, finish]);
+    if (phase === 'loading' && ready && !failed) finish();
+  }, [phase, ready, failed, finish]);
 
   return (
     <View style={styles.screen} accessibilityViewIsModal>
-      <Animated.Image source={cover} resizeMode="cover" style={[styles.cover, {transform: [
+      <Animated.Image source={cover} onLoadEnd={onLobbyReady} resizeMode="cover" style={[styles.cover, {transform: [
         {scale: drift.interpolate({inputRange: [0, 1], outputRange: [1.035, 1.16]})},
         {translateX: drift.interpolate({inputRange: [0, 1], outputRange: [0, -12]})},
       ]}]} />
@@ -56,7 +60,7 @@ export default function CityLoading({assets, ready, failed, finish, retry, back}
         locations={[0, 0.35, 0.63, 1]} start={{x: 0, y: 0.5}} end={{x: 1, y: 0.5}}
         style={StyleSheet.absoluteFill} />
       <LinearGradient colors={['#06121600', '#061216db']} locations={[0.49, 1]} style={StyleSheet.absoluteFill} />
-      <Pressable style={styles.back} onPress={back} accessibilityRole="button" accessibilityLabel="Back to Games">
+      <Pressable style={styles.back} onPress={back} accessibilityRole="button" accessibilityLabel={phase === 'loading' ? 'Back to Open City lobby' : 'Back to Games'}>
         <Ionicons name="arrow-back" size={23} color="#eef8ec" />
       </Pressable>
       <Animated.View style={[styles.titleBlock, {
@@ -67,20 +71,29 @@ export default function CityLoading({assets, ready, failed, finish, retry, back}
         <View style={styles.divider} />
       </Animated.View>
       <View style={styles.footer}>
-        <View style={styles.statusRow}>
-          <Text style={styles.status} accessibilityLiveRegion="polite">{status}</Text>
-          {!failed && <Text style={styles.percent}>{Math.round(fraction * 100)}%</Text>}
-        </View>
-        {failed ? (
-          <Pressable style={styles.retry} onPress={retry} accessibilityRole="button">
-            <Ionicons name="refresh" size={17} color="#10231f" />
-            <Text style={styles.retryLabel}>Try again</Text>
+        {phase === 'lobby' ? (
+          <Pressable style={styles.retry} onPress={play} accessibilityRole="button">
+            <Ionicons name="play" size={17} color="#10231f" />
+            <Text style={styles.retryLabel}>{continuing ? 'Continue' : 'Play'}</Text>
           </Pressable>
         ) : (
-          <View style={styles.track} accessibilityRole="progressbar"
-            accessibilityLabel="Loading Open City" accessibilityValue={{min: 0, max: 100, now: Math.round(fraction * 100)}}>
-            <Animated.View style={[styles.fill, {transform: [{scaleX: progress}]}]} />
-          </View>
+          <>
+            <View style={styles.statusRow}>
+              <Text style={styles.status} accessibilityLiveRegion="polite">{status}</Text>
+              {phase === 'loading' && !failed && <Text style={styles.percent}>{Math.round(fraction * 100)}%</Text>}
+            </View>
+            {failed ? (
+              <Pressable style={styles.retry} onPress={retry} accessibilityRole="button">
+                <Ionicons name="refresh" size={17} color="#10231f" />
+                <Text style={styles.retryLabel}>Try again</Text>
+              </Pressable>
+            ) : phase === 'loading' && (
+              <View style={styles.track} accessibilityRole="progressbar"
+                accessibilityLabel="Loading Open City" accessibilityValue={{min: 0, max: 100, now: Math.round(fraction * 100)}}>
+                <Animated.View style={[styles.fill, {transform: [{scaleX: progress}]}]} />
+              </View>
+            )}
+          </>
         )}
       </View>
     </View>

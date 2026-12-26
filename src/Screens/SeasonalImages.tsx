@@ -1,14 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, FlatList, Image, StyleSheet, Dimensions, RefreshControl, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
-import ShimmerPlaceholder from 'react-native-shimmer-placeholder';
+import { View, FlatList, Image, StyleSheet, Dimensions, RefreshControl, Text, TouchableOpacity } from 'react-native';
+import {WallpaperImage, WallpaperSkeletonGrid} from '../Components/WallpaperImage';
 import NetInfo from '@react-native-community/netinfo';
 import { fetchImagesFromFirestore, PAGE_LIMIT, hasMoreDocs } from '../API/ApiHelper';
 import { scale } from 'react-native-size-matters';
 import { useNavigation } from '@react-navigation/native';
 import { colors } from '../Styling/colors';
-import { useGameInterstitialAd } from '../Components/Useinterstitialad';
 import LoaderKit from 'react-native-loader-kit';
-import LottieView from "lottie-react-native";
 import ShortBanner from '../Components/ShortBanner';
 import Back from '../Components/Back';
 
@@ -26,7 +24,6 @@ const SeasonalImages = () => {
   const [hasMore, setHasMore] = useState(true);
   const [isConnected, setIsConnected] = useState<boolean | null>(true);
   const navigation = useNavigation<any>();
-  const { showNaturalAd } = useGameInterstitialAd({ transitionInterval: 2, cooldownSeconds: 40 });
 
 
   // 🔹 Check Internet Connection
@@ -157,13 +154,11 @@ const SeasonalImages = () => {
 
 
   const handleImagePress = (imageUri: string) => {
-    showNaturalAd(() => {
-      navigation.navigate('FullImageScreen', {
-        imageUri,
-        images: images,
-        initialIndex: images.indexOf(imageUri),
-        onLoadMore: handleLoadMore,
-      });
+    navigation.navigate('FullImageScreen', {
+      imageUri,
+      images,
+      initialIndex: images.indexOf(imageUri),
+      onLoadMore: handleLoadMore,
     });
   };
 
@@ -185,24 +180,12 @@ const SeasonalImages = () => {
 
   if (loading && images.length === 0) {
     return (
-      <View style={{ flex: 1 }}>
-        <View style={styles.loaderContainer}>
-
-          {/* <LoaderKit
-          style={styles.loader}
-          name="BallTrianglePath"
-          color={"#F7005F"}  // Deep Purple 
-        /> */}
-
-          <LottieView
-            source={require("../assets/flashrunner.json")} // Adjust path
-            autoPlay
-            loop
-            speed={1.8} // Increase speed (default is 1)
-            style={{ width: scale(100), height: scale(100) }}
-          />
+      <View style={{flex: 1}}>
+        <Back />
+        <View style={styles.container}>
+          <WallpaperSkeletonGrid columns={3} tile={styles.image} />
         </View>
-      </View> 
+      </View>
     );
   }
 
@@ -226,7 +209,7 @@ const SeasonalImages = () => {
               activeOpacity={0.85}
               onPress={() => handleImagePress(item)}
             >
-              <Image source={{ uri: item }} style={styles.image} />
+              <WallpaperImage uri={item} style={styles.image} thumbnail />
             </TouchableOpacity>
 
 
@@ -244,17 +227,8 @@ const SeasonalImages = () => {
           // }
 
           ListFooterComponent={() => {
-            if (loading && images.length > 0) {
-              return (
-                <View style={{
-                  paddingVertical: scale(16),
-                  marginTop: scale(8),
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                }}>
-                  <ActivityIndicator size="small" color="#000000" />
-                </View>
-              );
+            if (loading && !refreshing && images.length > 0) {
+              return <WallpaperSkeletonGrid columns={3} rows={1} tile={styles.image} />;
             }
             if (!hasMore) {
               return (
@@ -267,9 +241,7 @@ const SeasonalImages = () => {
           }}
         />
 
-        <View style={{ alignItems: 'center' }}>
-          <ShortBanner />
-        </View>
+        {images.length > 0 && <ShortBanner />}
 
       </View>
     </View>
@@ -326,16 +298,6 @@ const styles = StyleSheet.create({
     resizeMode: 'contain',
   },
 
-  loaderContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: colors.background,
-  },
-  loader: {
-    width: scale(80),
-    height: scale(80),
-  },
 
 });
 

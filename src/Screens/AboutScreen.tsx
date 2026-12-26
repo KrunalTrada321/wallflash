@@ -45,6 +45,8 @@ const AboutScreen = () => {
           </TouchableOpacity>
         </View>
 
+        <SqareAd />
+
         {/* Footer */}
         <Text style={styles.footerText}>
           Thank you for using WallFlash! Stay tuned for more updates. 🎉

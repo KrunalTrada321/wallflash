@@ -8,7 +8,6 @@ import { colors } from '../Styling/colors';
 import Feather from 'react-native-vector-icons/Feather';
 import AntDesign from 'react-native-vector-icons/AntDesign';
 import { useEffect } from 'react';
-import { navigateToLastTab } from './NavigationService';
 import VersionCheck from 'react-native-version-check';
 
 const Drawer = createDrawerNavigator();
@@ -112,27 +111,6 @@ const CustomDrawerContent = () => {
             <Text style={styles.drawerText}>Share This App</Text>
           </TouchableOpacity>
         </View>
-
-        {/* <TouchableOpacity activeOpacity={0.7} onPress={() => navigation.navigate('LeadScreen')}> 
-        <View style={{ justifyContent: 'center', alignItems: 'center' }}>
-          <Image resizeMode='contain' style={{ height: 130, width: 260 }} source={require('../assets/lead.png')} />
-        </View>
-        </TouchableOpacity>  */}
-
-
-        <TouchableOpacity activeOpacity={0.7}
-          onPress={() => {
-            navigateToLastTab();
-          }}
-        >
-          <View style={{
-            justifyContent: 'center', alignItems: 'center', borderRadius: 20,       // 👈 your radius
-            overflow: 'hidden'
-          }}>
-            <Image resizeMode="cover" style={{ height: 130, width: 260, borderRadius: 20, }} source={require('../assets/premium-card.jpg')} />
-          </View>
-        </TouchableOpacity>
-
 
       </View>
 

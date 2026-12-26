@@ -61,6 +61,7 @@ import {CAMPAIGN, PUBLIC_HELIPAD, VEHICLES, type MissionId, type VehicleId} from
 import type {OwnedPickup, SavedLocation} from './progress';
 import {animationInView, CITY_LIGHTS, cityLightCycle, frameDelta, selectCrowd} from './runtime';
 import {useCityPerformance} from './performance';
+import {createSpatialGrid, indexPositions} from './spatialGrid';
 import {ANIMAL_ROUTES, animalPose, useCityAnimals} from './CityAnimals';
 import CrowdModels, {CROWD_MODEL_COUNT, CROWD_COPIES, CROWD_CAPACITY, VISIBLE_CROWD_LIMIT} from './CrowdModels';
 import {
@@ -114,6 +115,15 @@ const PERFORMANCE_RESOLUTION: DynamicResolutionOptions = {
 const FIXED_RESOLUTION: DynamicResolutionOptions = {enabled: false};
 let nextSceneId = 0;
 export const CITY_ASSET_COUNT = 24 + CROWD_MODEL_COUNT;
+const noop = () => {};
+
+export type CityFrameStats = {
+  fps: number;
+  p95: number;
+  p99: number;
+  overBudget: number;
+  cpu: number;
+};
 export type StreetSound = 'swing' | 'punch' | 'gun' | 'splash';
 export type JobCommand = {serial: number; id: MissionId | null; attempt: number; checkpoint: number; remaining: number;
   resume?: boolean; harborStage?: HarborStage};
@@ -201,6 +211,9 @@ type SceneProps = {
   performanceMode: boolean;
   renderingEnabled: boolean;
   onHud: (hud: GameHud) => void;
+  onReady?: () => void;
+  frameStatsEnabled?: boolean;
+  onFrameStats?: (stats: CityFrameStats) => void;
   onAssetsLoaded: (count: number) => void;
 };
 
@@ -283,8 +296,10 @@ function animate(actorData: Actor, clip: number, time: number, overlay = -1) {
   actorData.animator.updateBoneMatrices();
 }
 
-function createDrawState(world: World) {
+function createDrawState(world: World, traffic: ReturnType<typeof createTraffic>) {
   'worklet';
+  let vehicleRange = 0;
+  for (const car of traffic) vehicleRange = Math.max(vehicleRange, (car.length ?? 4.56) / 2 + 1.85);
   return {
     frameTime: 0,
     hudTime: 0.1,
@@ -340,6 +355,14 @@ function createDrawState(world: World) {
     peopleAnimated: Array<number>(CROWD_CAPACITY).fill(-1),
     peopleAnimationTime: Array<number>(CROWD_CAPACITY).fill(0),
     crowdAnimationCursor: 0,
+    crowdAttached: Array<boolean>(CROWD_CAPACITY).fill(false),
+    peopleGrid: createSpatialGrid(),
+    trafficGrid: createSpatialGrid(),
+    vehicleRange,
+    warmupFrames: 0,
+    frameSamples: Array<number>(120).fill(0),
+    frameSampleCount: 0,
+    frameCpuTotal: 0,
     renderTick: -1,
     peopleRenderY: Array<number>(CROWD_CAPACITY).fill(0),
     peopleTransforms: Array.from({length: CROWD_CAPACITY}, () => ({index: -1, x: 0, z: 0, yaw: 0})),
@@ -628,9 +651,11 @@ function SceneContent(props: SceneProps) {
   useEffect(() => onAssetsLoaded(assetsLoaded), [assetsLoaded, onAssetsLoaded]);
   const characterSet = useMemo(() => {
     if (!player || crowdAssets.some(asset => !asset)) return undefined;
-    const models = crowdAssets.map(asset => asset!.getAssetInstances().map(item => actor(item, nameComponentManager)));
+    const models = crowdAssets.map(asset => asset!.getAssetInstances().map(item => ({
+      ...actor(item, nameComponentManager), entities: item.getEntities(),
+    })));
     const hero = actor(player.instance, nameComponentManager);
-    const people: Actor[] = [];
+    const people: typeof models[number] = [];
     for (let copy = 0; copy < CROWD_COPIES; copy += 1) {
       for (const model of models) people.push(model[copy]);
     }
@@ -654,7 +679,7 @@ function SceneContent(props: SceneProps) {
     'worklet';
     // Parsing here gives the render runtime ordinary JS objects without shared-value proxies.
     const state = JSON.parse(initialState) as SimulationState;
-    sceneStates().set(sceneId, {...state, draw: createDrawState(state.world)});
+    sceneStates().set(sceneId, {...state, draw: createDrawState(state.world, state.traffic)});
     return () => {
       'worklet';
       sceneStates().delete(sceneId);
@@ -673,8 +698,11 @@ function SceneContent(props: SceneProps) {
   const descend = useSyncSharedValue(props.descend);
   const trigger = useSyncSharedValue(props.trigger);
   const {paused, interaction, jobCommand, vehicleCommand, availableJobs, engineLevel, streetAction, equippedWeapon,
-    harborInteraction, performanceMode, onHud, renderingEnabled} = props;
+    harborInteraction, performanceMode, onHud, renderingEnabled,
+    onReady = noop, frameStatsEnabled = false, onFrameStats = noop} = props;
   const publish = useRunOnJS(onHud, [onHud]);
+  const publishReady = useRunOnJS(onReady, [onReady]);
+  const publishStats = useRunOnJS(onFrameStats, [onFrameStats]);
   const resetFrame = useSharedValue(true);
   const clearSurface = useSharedValue(true);
   useEffect(() => {
@@ -710,6 +738,14 @@ function SceneContent(props: SceneProps) {
       previous.aspect = aspect;
     }
     const stopped = paused.value;
+    if (!stopped) previous.warmupFrames = 4;
+    const measure = frameStatsEnabled && !stopped && !resetFrame.value && timeSinceLastFrame > 0 &&
+      Number.isFinite(timeSinceLastFrame);
+    const cpuStart = measure ? performance.now() : 0;
+    if (!measure) {
+      previous.frameSampleCount = 0;
+      previous.frameCpuTotal = 0;
+    }
     if (stopped && !previous.firstFrame) {
       previous.frameTime = 0;
       resetFrame.value = true;
@@ -717,6 +753,13 @@ function SceneContent(props: SceneProps) {
       previous.handledAction = streetAction.value.id;
       previous.handledTrigger = trigger.value.id;
       previous.harborInteraction = harborInteraction.value;
+      // Present the spawn view behind the loading screen before releasing controls.
+      // The previous callback has already submitted its draw when this callback runs.
+      if (previous.warmupFrames < 4) {
+        previous.warmupFrames += 1;
+        if (previous.warmupFrames === 4) publishReady();
+        return;
+      }
       // Redraw the frozen scene once when the surface is replaced under an overlay.
       return newSurface ? undefined : false;
     }
@@ -736,7 +779,7 @@ function SceneContent(props: SceneProps) {
       if (previous.smoothFrames > 10) previous.reduceDetail = false;
     }
     const lowerDetail = performanceMode || previous.reduceDetail;
-    const backgroundStride = lowerDetail ? 8 : 4;
+    const backgroundStride = 8;
     const wasHurt = previous.hurtTime > 0;
     previous.hurtTime = Math.max(0, previous.hurtTime - dt);
     previous.healDelay = Math.max(0, previous.healDelay - dt);
@@ -927,7 +970,7 @@ function SceneContent(props: SceneProps) {
         previous.trafficTime -= trafficStep;
         updateTraffic(traffic, trafficStep, world.walking ? world.heroX : world.carX, world.walking ? world.heroZ : world.carZ,
           parked ? parked.x : world.carX, parked ? parked.z : world.carZ, world.walking,
-          people[CROSSING_PEDESTRIAN], people, previous.time - previous.trafficTime);
+          people[CROSSING_PEDESTRIAN], people, previous.time - previous.trafficTime, previous.peopleGrid);
       }
       for (let group = 0; signalLamps && group < signalLamps.length; group += 1) {
         const greenAxis = signalGreenAxis(previous.time - previous.trafficTime, group);
@@ -1398,6 +1441,7 @@ function SceneContent(props: SceneProps) {
     }
     const staggerPeople = lowerDetail && animationTick !== lastAnimationTick;
     if (peopleTickDue || staggerPeople) {
+      indexPositions(previous.trafficGrid, traffic);
       let counterSlots = 2;
       const onFoot = world.walking && !world.swimming && !indoors;
       const personalObstacle = world.altitude < 1 ? {x: world.carX, z: world.carZ, yaw: world.carYaw, length: world.roadLength} : null;
@@ -1419,7 +1463,8 @@ function SceneContent(props: SceneProps) {
         const mayCounter = onFoot && world.lift < 0.38 && counterSlots > 0;
         const elapsed = Math.min(0.5, previous.time - previous.peopleUpdatedAt[index]);
         previous.peopleUpdatedAt[index] = previous.time;
-        const hitPlayer = updatePerson(pose, index, elapsed, focusX, focusZ, onFoot, previous.time, mayCounter, traffic, personalObstacle);
+        const hitPlayer = updatePerson(pose, index, elapsed, focusX, focusZ, onFoot, previous.time, mayCounter, traffic, personalObstacle,
+          previous.trafficGrid, previous.vehicleRange);
         if (pose.windup > 0) counterSlots -= 1;
         if (hitPlayer && previous.hurtTime === 0) {
           previous.health = Math.max(0, previous.health - 14);
@@ -1451,14 +1496,17 @@ function SceneContent(props: SceneProps) {
           const person = characterSet.people[slot];
           const transform = previous.peopleTransforms[slot];
           if (index < 0) {
-            if (index === -2) {
-              if (!transformsChanged) transformManager.openLocalTransformTransaction();
-              transformsChanged = true;
-              transformManager.setEntityPosition(person.entity, [0, -120, 0], false);
+            if (previous.crowdAttached[slot]) {
+              scene.removeEntities(person.entities);
+              previous.crowdAttached[slot] = false;
             }
             previous.peopleSlots[slot] = -1;
             transform.index = -1;
             continue;
+          }
+          if (!previous.crowdAttached[slot]) {
+            scene.addEntities(person.entities);
+            previous.crowdAttached[slot] = true;
           }
           const pose = people[index];
           const stable = pose.impact.time <= 0 && pose.health > 0 && pose.recoil <= 0;
@@ -1628,7 +1676,8 @@ function SceneContent(props: SceneProps) {
           previous.crowdAnimationCursor = (slot + 1) % crowdSlots;
         }
       }
-      previous.peopleAnimationTime[slot] = previous.time;
+      // Spread regular bone updates after a batch of actors enters the view.
+      previous.peopleAnimationTime[slot] = previous.time - (immediate ? interval * ((slot % 5) / 5) : 0);
       const talking = !pose.moving && !pose.defend && !pose.recoil && pose.speaker && person.talk >= 0;
       const strike = pose.leftPunch ? person.jab : person.cross;
       const clip = talking ? person.talk : !pose.moving ? pose.defend > 0 && person.guard >= 0 ? person.guard : person.idle : pose.running ? person.run : person.walk;
@@ -1714,10 +1763,29 @@ function SceneContent(props: SceneProps) {
         upperFloor,
       });
     }
+    if (measure) {
+      previous.frameSamples[previous.frameSampleCount++] = timeSinceLastFrame * 1000;
+      previous.frameCpuTotal += performance.now() - cpuStart;
+      if (previous.frameSampleCount === previous.frameSamples.length) {
+        const samples = previous.frameSamples;
+        samples.sort((a, b) => a - b);
+        let time = 0, overBudget = 0;
+        for (const sample of samples) {
+          time += sample;
+          if (sample > 17.5) overBudget += 1;
+        }
+        publishStats({fps: 1000 * samples.length / time,
+          p95: samples[Math.ceil(0.95 * samples.length) - 1],
+          p99: samples[Math.ceil(0.99 * samples.length) - 1],
+          cpu: previous.frameCpuTotal / samples.length, overBudget});
+        previous.frameSampleCount = 0;
+        previous.frameCpuTotal = 0;
+      }
+    }
   }, [animals, bikeParts, canRender, distantTraffic, escalatorBelts, signalLamps, skyAsset, skyDay, skyNight, skyDome, renderableManager, renderer, lightManager, sun, capeAsset, capeEntity, scene, characterSet, vehicleEntities, fleetRigs, flames, markerEntity, trafficEntities, trafficRiders, helicopterParts, traceEntity, flashEntity, ringEntity, rippleEntity, gunEntity, wheels,
     props.initialLocation, props.allowSavedVehicle, sceneId, view, camera, paused, streetAction, equippedWeapon, harborInteraction, performanceMode, resetFrame, clearSurface,
     jobCommand, vehicleCommand, availableJobs, interaction, stick, orbit, pitch, autoRun, throttle, brake, steerLeft, steerRight,
-    climb, nitroRequest, descend, trigger, engineLevel, transformManager, publish]);
+    climb, nitroRequest, descend, trigger, engineLevel, transformManager, publish, publishReady, publishStats, frameStatsEnabled]);
 
   return (
     <>

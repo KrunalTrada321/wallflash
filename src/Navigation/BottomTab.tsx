@@ -7,11 +7,10 @@ import LinearGradient from 'react-native-linear-gradient';
 import { colors } from '../Styling/colors';
 import { scale } from 'react-native-size-matters';
 import HomeScreen from '../Screens/HomeScreen';
-import CategoriesScreen from '../Screens/CategoriesScreen';
 import PrimeCategories from '../Screens/PrimeCategories';
-import PremiumWrapper from '../Components/PremiumWrapper';
 import GamesScreen from '../Screens/GamesScreen';
-import TrendingTabs from './TrendingTabs';
+import TrendingScreen from '../Screens/TrendingScreen';
+import LiveWallpapersScreen from '../Screens/LiveWallpapersScreen';
 
 const Tab = createBottomTabNavigator();
 
@@ -208,7 +207,8 @@ function MyTabs() {
       <Tab.Screen
         name="Home"
         component={HomeScreen}
-     options={{ 
+        options={{
+          tabBarAccessibilityLabel: 'Premium wallpaper gallery',
           tabBarIcon: ({ color, size, focused }) => (
             <AnimatedTabIcon focused={focused}>
               <Image
@@ -233,76 +233,43 @@ function MyTabs() {
 
       <Tab.Screen
         name="Trending"
-        component={TrendingTabs}
+        component={TrendingScreen}
         options={{
-          tabBarAccessibilityLabel: 'Trending Festival and Live Wallpapers',
+          tabBarAccessibilityLabel: 'Trending Festival',
           tabBarButton: (props) => <TrendingTabBarButton {...props} />,
         }}
       />
 
       <Tab.Screen
-        name="Categories"
-        component={CategoriesScreen}
+        name="Premium"
+        component={PrimeCategories}
         options={{
-          tabBarIcon: ({ color, size, focused }) => (
+          tabBarAccessibilityLabel: 'Premium categories',
+          tabBarIcon: ({color, focused}) => (
             <AnimatedTabIcon focused={focused}>
-              <Ionicons
-                name={focused ? 'grid' : 'grid-outline'}
-                size={scale(24)}
-                color={focused ? colors.flashColor : colors.white}
-              />
+              <Ionicons name={focused ? 'grid' : 'grid-outline'} size={scale(24)} color={color} />
             </AnimatedTabIcon>
           ),
-          tabBarActiveTintColor: colors.white,
+          tabBarActiveTintColor: colors.flashColor,
           tabBarInactiveTintColor: colors.white,
         }}
       />
-
-      {/* <Tab.Screen
-        name="Premium"
-        component={PremiumScreen}
-        options={{
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons
-              name={focused ? 'flash-sharp' : 'flash-outline'}
-              size={scale(26)}
-              color={focused ? colors.flashColor : colors.white}
-            />
-          ),
-          tabBarActiveTintColor: colors.white,
-          tabBarInactiveTintColor: colors.white,
-        }}
-      /> */}
-
 
       <Tab.Screen
-        name="Premium"
-        component={PremiumWrapper}
-        options={{ 
-          tabBarIcon: ({ color, size, focused }) => (
+        name="LiveWallpapers"
+        component={LiveWallpapersScreen}
+        options={{
+          title: 'Live Wallpapers',
+          tabBarAccessibilityLabel: 'Live Wallpapers',
+          tabBarIcon: ({color, focused}) => (
             <AnimatedTabIcon focused={focused}>
-              <Image
-                source={
-                  focused 
-                    ? require("../assets/bottomTab/crown2.png") // active icon
-                    : require("../assets/bottomTab/crown-outline.png") // inactive icon
-                }
-                style={{
-                  width: scale(25),
-                  height: scale(25),
-                  tintColor: focused ? colors.flashColor : colors.white,
-                  resizeMode: "contain",
-                }}
-              />
+              <Ionicons name={focused ? 'videocam' : 'videocam-outline'} size={scale(24)} color={color} />
             </AnimatedTabIcon>
           ),
-          tabBarActiveTintColor: colors.white,
+          tabBarActiveTintColor: colors.flashColor,
           tabBarInactiveTintColor: colors.white,
         }}
       />
-
-
-
     </Tab.Navigator>
   );
 }

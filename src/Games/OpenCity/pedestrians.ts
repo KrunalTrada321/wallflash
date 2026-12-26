@@ -9,7 +9,9 @@ const districts = [...city.districts,
   {name: 'Eastbreak Island', minX: 280, maxX: 319, minZ: 135, maxZ: 171}];
 const districtPopulation: Record<string, number> = {
   'Marina Row': 3,
-  'Harbor Park': 8,
+  'Harbor Park': 6,
+  'North Point': 4,
+  'West Commons': 4,
   'West Market': 7,
   'Skyline Mall': 8,
   'Skyline Plaza': 6,
@@ -30,14 +32,20 @@ const TALK_SPOTS = [
   {x: -224, z: -82, count: 3}, {x: -302, z: 65, count: 3}, {x: 77, z: 48, count: 3},
   {x: 33, z: 34, count: 3}, {x: -157, z: 33, count: 3}, {x: -108, z: -5, count: 3},
   {x: 35, z: -43, count: 3}, {x: -306, z: -113, count: 3}, {x: 26, z: 84, count: 3},
-  {x: -42, z: 70, count: 4}, {x: 34, z: -207, count: 3}, {x: -95, z: 185, count: 3},
+  {x: -233, z: -67, count: 2}, {x: -14, z: -67, count: 2}, {x: 34, z: -207, count: 3}, {x: -95, z: 185, count: 3},
   {x: -589, z: 57, count: 4}, {x: -629, z: 48, count: 4}, {x: -739, z: 11, count: 3},
 ];
 const CHAT_START = DISTRICT_PEDESTRIANS + LANDMARK_PEDESTRIANS;
+const talkMembers = TALK_SPOTS.flatMap((spot, group) =>
+  Array.from({length: spot.count}, (_, member) => {
+    const angle = group * 0.73 + member * Math.PI * 2 / spot.count;
+    return {x: spot.x + Math.sin(angle) * 1.08, z: spot.z + Math.cos(angle) * 1.08,
+      yaw: angle + Math.PI, group, member, count: spot.count};
+  }));
 const CHILDREN = [{x: 45.1, z: -44.93}, {x: 47.5, z: -44.95}, {x: 49.6, z: -44.92}];
-const CHILD_START = CHAT_START + TALK_SPOTS.reduce((count, spot) => count + spot.count, 0);
+const CHILD_START = CHAT_START + talkMembers.length;
 const PLAY_START = CHILD_START + CHILDREN.length;
-const pedestrianRoutesJson = JSON.stringify({districtRoutes, talkSpots: TALK_SPOTS});
+const pedestrianRoutesJson = JSON.stringify({districtRoutes, talkMembers});
 export const CROSSING_PEDESTRIAN = DISTRICT_PEDESTRIANS + 2;
 export const PEDESTRIAN_COUNT = PLAY_START + 8;
 
@@ -59,20 +67,12 @@ export function pedestrianPose(index: number, time: number): PedestrianPose {
     return {x: cabinet.x, z: cabinet.z, yaw: Math.PI, running: false, child: true, speaker: true};
   }
   const runtime = globalThis as typeof globalThis & {
-    openCityPedestrianRoutes?: {districtRoutes: typeof districtRoutes; talkSpots: typeof TALK_SPOTS};
+    openCityPedestrianRoutes?: {districtRoutes: typeof districtRoutes; talkMembers: typeof talkMembers};
   };
   const data = runtime.openCityPedestrianRoutes ??= JSON.parse(pedestrianRoutesJson);
   if (index >= CHAT_START) {
-    let member = index - CHAT_START;
-    for (let group = 0; group < data.talkSpots.length; group += 1) {
-      const spot = data.talkSpots[group];
-      if (member < spot.count) {
-        const angle = group * 0.73 + member * Math.PI * 2 / spot.count;
-        return {x: spot.x + Math.sin(angle) * 1.08, z: spot.z + Math.cos(angle) * 1.08,
-          yaw: angle + Math.PI, running: false, group, speaker: Math.floor(time / 3.3 + group) % spot.count === member};
-      }
-      member -= spot.count;
-    }
+    const {x, z, yaw, group, member, count} = data.talkMembers[index - CHAT_START];
+    return {x, z, yaw, group, running: false, speaker: Math.floor(time / 3.3 + group) % count === member};
   }
   const landmark = index - DISTRICT_PEDESTRIANS;
   if (landmark === 0) return {x: 31.5, z: -30.27, yaw: Math.PI, running: false};

@@ -2,6 +2,7 @@ package com.wallflash
 
 import android.content.SharedPreferences
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.Display
@@ -16,9 +17,8 @@ class ParallaxWallpaperService : WallpaperService() {
         private val app = this@ParallaxWallpaperService
         private val files = LiveWallpaperFiles(app, LiveWallpaperKind.PARALLAX)
         private val displays = app.getSystemService(DisplayManager::class.java)
-        private val tilt = WallpaperTilt(app, {
-            displays?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
-        }, ::drawFrame)
+        private val tilt = WallpaperTilt(app, ::displayRotation, ::drawFrame)
+
         private var surface: Surface? = null
         private var image: ParallaxImage? = null
         private var loading: Future<*>? = null
@@ -44,6 +44,11 @@ class ParallaxWallpaperService : WallpaperService() {
 
         override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) = drawFrame()
 
+        override fun onWallpaperFlagsChanged(which: Int) {
+            super.onWallpaperFlagsChanged(which)
+            if (!isPreview && surface != null) loadImage()
+        }
+
         override fun onVisibilityChanged(visible: Boolean) {
             this.visible = visible
             if (visible && surface != null) {
@@ -64,6 +69,13 @@ class ParallaxWallpaperService : WallpaperService() {
             surface = null
             clearImage()
             super.onDestroy()
+        }
+
+        private fun displayRotation(): Int {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                displayContext?.display?.let { return it.rotation }
+            }
+            return displays?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
         }
 
         private fun loadImage() {

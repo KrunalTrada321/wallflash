@@ -1,256 +1,196 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  View, FlatList, Image, StyleSheet, Dimensions, RefreshControl,
-  Text, TouchableOpacity, ActivityIndicator
+  FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions,
 } from 'react-native';
-import NetInfo from '@react-native-community/netinfo';
-import { scale } from 'react-native-size-matters';
-import { useNavigation } from '@react-navigation/native';
-import { colors } from '../Styling/colors';
+import {WallpaperImage, WallpaperSkeletonGrid} from '../Components/WallpaperImage';
+import {useNavigation} from '@react-navigation/native';
+import {fetchPremiumWallpaperPage, type PremiumWallpaperCursors} from '../API/ApiHelper';
 import SqareAd from '../Components/SqareAd';
-import { checkIsPremiumUser } from '../Components/Useinterstitialad';
-import LottieView from "lottie-react-native";
-import { fetchImagesFromFirestore } from '../API/ApiHomeHelper';
-import ShortBanner from '../Components/ShortBanner';
-import LinearGradient from 'react-native-linear-gradient';
+import {checkIsPremiumUser} from '../Components/Useinterstitialad';
+import {colors} from '../Styling/colors';
 
-const SCREEN_WIDTH = Dimensions.get('window').width;
-const CONTAINER_PAD = scale(6);          // matches styles.container padding
-const IMAGE_MARGIN = scale(2.3);        // matches styles.image margin
-const NUM_COLUMNS = 3;
+const COLUMNS = 3;
+const PADDING = 8;
+const GAP = 6;
+const CHUNK = 15;
 
-// Pixel-perfect: subtract container padding (both sides) and all image margins
-const IMAGE_WIDTH = Math.floor(
-  (SCREEN_WIDTH - CONTAINER_PAD * 2 - IMAGE_MARGIN * 2 * NUM_COLUMNS) / NUM_COLUMNS
-);
+const WallpaperGroup = memo(({
+  group,
+  groupIndex,
+  cardWidth,
+  isPremium,
+  onOpen,
+}: {
+  group: string[];
+  groupIndex: number;
+  cardWidth: number;
+  isPremium: boolean;
+  onOpen: (imageUri: string, initialIndex: number) => void;
+}) => (
+  <View>
+    <View style={styles.gridRow}>
+      {group.map((item, i) => {
+        const globalIndex = groupIndex * CHUNK + i;
+        return (
+          <Pressable
+            key={`${item}-${globalIndex}`}
+            accessibilityRole="button"
+            accessibilityLabel={`Open Premium wallpaper ${globalIndex + 1}`}
+            onPress={() => onOpen(item, globalIndex)}
+            style={({pressed}) => [
+              styles.card, {width: cardWidth}, pressed && styles.pressed,
+            ]}>
+            <WallpaperImage uri={item} style={styles.image} thumbnail />
+          </Pressable>
+        );
+      })}
+    </View>
+    {!isPremium && group.length >= CHUNK && (
+      <View style={styles.adWrapper}>
+        <SqareAd />
+      </View>
+    )}
+  </View>
+));
 
-const PAGE_SIZE = 12;
-
-const HomeScreen = () => {
-
-  const [images, setImages] = useState<string[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [hasMore, setHasMore] = useState<boolean>(true);
-  const [isConnected, setIsConnected] = useState<boolean | null>(true);
-  const [isPremium, setIsPremium] = useState<boolean>(false);
-
+export default function HomeScreen() {
   const navigation = useNavigation<any>();
-  const collections = ['Cars', 'Anime', 'Dark', 'Girls', 'Men', 'Quotes', 'Superheroes'];
+  const {width} = useWindowDimensions();
+  const cardWidth = Math.floor((width - PADDING * 2 - GAP * (COLUMNS - 1)) / COLUMNS);
+  const [images, setImages] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const [error, setError] = useState<'reset' | 'page' | null>(null);
+  const [isPremium, setIsPremium] = useState(false);
+  const cursors = useRef<PremiumWallpaperCursors>({});
+  const loadedImages = useRef<string[]>([]);
+  const inFlight = useRef(false);
 
-  const hasFetched = React.useRef(false);
+  const groups = useMemo(() => {
+    const list: string[][] = [];
+    for (let i = 0; i < images.length; i += CHUNK) {
+      list.push(images.slice(i, i + CHUNK));
+    }
+    return list;
+  }, [images]);
 
   useEffect(() => {
     checkIsPremiumUser().then(setIsPremium);
   }, []);
 
-
-  const fetchImages = useCallback(async () => {
-    if (!isConnected) { setLoading(false); return; }
-    try {
-      setLoading(true);
-      const fetched = await fetchImagesFromFirestore(collections);
-      if (fetched.length === 0) { setHasMore(false); }
-      setImages(fetched.sort(() => Math.random() - 0.5));
-    } catch (e) {
-      console.log('❌ Error fetching images:', e);
-    } finally {
-      setLoading(false);
+  const load = useCallback(async (reset: boolean, refresh = false) => {
+    if (inFlight.current) {
+      return [];
     }
-  }, [isConnected]);
-
-  // 🔹 Check Internet Connection
-  useEffect(() => {
-    const unsubscribe = NetInfo.addEventListener(state => {
-      setIsConnected(state.isConnected);
-      if (state.isConnected && !hasFetched.current) {
-        hasFetched.current = true;
-        fetchImages();
-      }
-    });
-    return () => unsubscribe();
-  }, [fetchImages]);
-
-
-  const handleLoadMore = async () => {
-    if (!hasMore || loading) return [];
+    inFlight.current = true;
     setLoading(true);
+    setRefreshing(refresh);
+    setError(null);
     try {
-      const more = await fetchImagesFromFirestore(collections);
-      if (more.length === 0) {
-        setHasMore(false);
+      const page = await fetchPremiumWallpaperPage(reset ? {} : cursors.current);
+      if (reset && page.failed && Object.keys(page.nextCursors).length === 0) {
+        setError('reset');
         return [];
-      } else {
-        const shuffled = more.sort(() => Math.random() - 0.5);
-        setImages(prev => [...prev, ...shuffled]);
-        return shuffled;
       }
-    } catch (e) {
-      console.log('❌ Error loading more:', e);
+      cursors.current = page.nextCursors;
+      const previous = reset ? [] : loadedImages.current;
+      const seen = new Set(previous);
+      const added = page.urls.filter(url => {
+        if (seen.has(url)) {
+          return false;
+        }
+        seen.add(url);
+        return true;
+      });
+      loadedImages.current = [...previous, ...added];
+      setImages(loadedImages.current);
+      setHasMore(page.hasMore);
+      setError(page.failed ? 'page' : null);
+      return added;
+    } catch {
+      setError(reset ? 'reset' : 'page');
       return [];
     } finally {
+      inFlight.current = false;
       setLoading(false);
+      setRefreshing(false);
     }
-  };
+  }, []);
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    setHasMore(true);
-    await fetchImages();
-    setRefreshing(false);
-  };
+  useEffect(() => {
+    load(true);
+  }, [load]);
 
-  // ─── No internet ────────────────────────────────────────────────────────────
-  if (!isConnected) {
-    return (
-      <View style={styles.noInternetContainer}>
-        <Image style={{ height: scale(35), width: scale(35) }} source={require('../assets/no-wifi.png')} />
-        <Text style={styles.noInternetText}>No Internet</Text>
-      </View>
-    );
-  }
+  const loadMore = useCallback(() => (
+    hasMore && !error ? load(false) : Promise.resolve([])
+  ), [error, hasMore, load]);
 
-  // ─── Initial loader ──────────────────────────────────────────────────────────
-  if (loading && images.length === 0) {
-    return (
-      <View style={styles.loaderContainer}>
-        <LottieView
-          source={require("../assets/flashrunner.json")}
-          autoPlay loop speed={1.4}
-          style={{ width: scale(85), height: scale(85) }}
-        />
-      </View>
-    );
-  }
+  const openWallpaper = useCallback((imageUri: string, initialIndex: number) => {
+    navigation.navigate('FullImageScreen', {
+      imageUri,
+      images: loadedImages.current,
+      initialIndex,
+      onLoadMore: loadMore,
+    });
+  }, [loadMore, navigation]);
 
-  // ─── Group images into pure chunks of 15, each chunk gets SqareAd below ──────
-  // Build flat list of "group" items so FlatList stays numColumns={1}
-  const CHUNK = 15;
-  const groups: string[][] = [];
-  for (let i = 0; i < images.length; i += CHUNK) {
-    groups.push(images.slice(i, i + CHUNK));
-  }
-
-  const renderGroup = ({ item: group }: { item: string[] }) => (
-    <View>
-      {/* 3-column grid built with fixed IMAGE_WIDTH — never wraps to 2 */}
-      <View style={styles.gridRow}>
-        {group.map((uri, i) => (
-          <TouchableOpacity
-            key={`img-${i}`}
-            activeOpacity={0.90}
-            onPress={() =>
-              navigation.navigate('FullImageScreen', {
-                imageUri: uri,
-                images: images,
-                initialIndex: images.indexOf(uri),
-                onLoadMore: handleLoadMore,
-              })
-            }
-          >
-            <Image source={{ uri }} style={styles.image} />
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {/* Ad ONLY after a full set of 15 images (never after partial chunks) */}
-      {group.length >= CHUNK && (
-        <View style={styles.adWrapper}>
-          <SqareAd />
-        </View>
-      )}
-    </View>
-  );
-
-
+  const renderGroup = useCallback(({item: group, index: groupIndex}: {item: string[]; index: number}) => (
+    <WallpaperGroup
+      group={group}
+      groupIndex={groupIndex}
+      cardWidth={cardWidth}
+      isPremium={isPremium}
+      onOpen={openWallpaper}
+    />
+  ), [cardWidth, isPremium, openWallpaper]);
 
   return (
-    <View style={styles.container}>
+    <View style={styles.screen}>
       <FlatList
         data={groups}
-        keyExtractor={(_, index) => `group-${index}`}
-        // numColumns={1} — grid is manual, no FlatList column fighting
+        keyExtractor={(_, index) => `home-group-${index}`}
+        contentContainerStyle={styles.content}
         renderItem={renderGroup}
-        removeClippedSubviews={true}
-        maxToRenderPerBatch={4}
-        windowSize={5}
-        initialNumToRender={4}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
-        onEndReached={handleLoadMore}
-        onEndReachedThreshold={0.5}
+        ListEmptyComponent={loading ? (
+          <WallpaperSkeletonGrid columns={COLUMNS} tile={[styles.card, {width: cardWidth}]} rowStyle={styles.gridRow} />
+        ) : (
+          <Text style={styles.status}>{error ? 'Couldn’t load Premium wallpapers.' : 'No Premium wallpapers available yet.'}</Text>
+        )}
         ListFooterComponent={
-          hasMore
-            ? <ActivityIndicator size="small" color={colors.primary} style={{ marginVertical: 10 }} />
-            : (
-              <View style={{ alignItems: 'center', marginVertical: 10 }}>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => navigation.navigate('Premium')}
-                >
-                  <LinearGradient
-                    colors={['#FFD700', '#FFC200', '#FFB000', '#FFA000']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={{ paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 }}
-                  >
-                    <Text style={{ color: colors.black, fontWeight: '600', fontSize: 16 }}>
-                      Go to Premium
-                    </Text>
-                  </LinearGradient>
-                </TouchableOpacity>
-              </View>
-            )
+          loading && !refreshing && images.length > 0
+            ? <WallpaperSkeletonGrid columns={COLUMNS} rows={1} tile={[styles.card, {width: cardWidth}]} rowStyle={styles.gridRow} />
+            : !loading && (error || hasMore) ? (
+              <Pressable accessibilityRole="button" onPress={() => load(error === 'reset')}>
+                <Text style={[styles.status, styles.action]}>{error ? 'Try again' : 'Load more'}</Text>
+              </Pressable>
+            ) : null
         }
+        refreshing={refreshing}
+        onRefresh={() => load(true, true)}
+        onEndReached={() => {
+          if (images.length > 0) {
+            loadMore();
+          }
+        }}
+        onEndReachedThreshold={0.5}
+        initialNumToRender={2}
+        maxToRenderPerBatch={3}
+        updateCellsBatchingPeriod={16}
+        windowSize={5}
       />
-
-      <View style={{ alignItems: 'center' }}>
-        <ShortBanner />
-      </View>
     </View>
   );
-};
+}
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    padding: CONTAINER_PAD,          // must stay in sync with CONTAINER_PAD constant
-    backgroundColor: colors.background,
-  },
-  noInternetContainer: {
-    flex: 1, justifyContent: 'center', alignItems: 'center',
-    backgroundColor: colors.background,
-  },
-  noInternetText: {
-    fontSize: scale(18), fontWeight: '600',
-    color: colors.redLight, textAlign: 'center',
-  },
-
-  // ── Manual grid ──────────────────────────────────────────────────────────────
-  gridRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',          // wraps into rows of 3
-    marginBottom: scale(10),
-  },
-  image: {
-    width: IMAGE_WIDTH,        // exact 1/3 of available space — always 3 columns
-    aspectRatio: 9 / 16,
-    margin: IMAGE_MARGIN,      // must stay in sync with IMAGE_MARGIN constant
-    borderRadius: 15,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 5,
-    elevation: 6,
-  },
-
-  adWrapper: {
-    alignItems: 'center',
-    marginBottom: scale(15),
-  },
-  loaderContainer: {
-    flex: 1, justifyContent: 'center', alignItems: 'center',
-    backgroundColor: colors.background,
-  },
+  screen: {flex: 1, backgroundColor: colors.background},
+  content: {flexGrow: 1, padding: PADDING, paddingBottom: 16},
+  gridRow: {flexDirection: 'row', flexWrap: 'wrap', gap: GAP, marginBottom: GAP},
+  adWrapper: {width: '100%', alignItems: 'center', marginVertical: 8},
+  card: {aspectRatio: 9 / 16, borderRadius: 12, overflow: 'hidden', backgroundColor: '#D4D5EA'},
+  pressed: {opacity: 0.72},
+  image: {width: '100%', height: '100%'},
+  status: {padding: 18, textAlign: 'center', color: colors.primary},
+  action: {fontWeight: '800'},
 });
-
-export default HomeScreen;

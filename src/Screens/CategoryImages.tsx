@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
   View, FlatList, Image, StyleSheet, RefreshControl, TouchableOpacity, Text, Dimensions,
-  ActivityIndicator
 } from 'react-native';
 import { colors } from '../Styling/colors';
 import { fetchImagesFromFirestore, PAGE_LIMIT, hasMoreDocs } from '../API/ApiHelper';
@@ -9,10 +8,10 @@ import Back from '../Components/Back';
 import { useNavigation } from '@react-navigation/native';
 import { scale } from 'react-native-size-matters';
 import NetInfo from '@react-native-community/netinfo';
+import {WallpaperImage, WallpaperSkeletonGrid} from '../Components/WallpaperImage';
 import FlashMessage, { showMessage } from 'react-native-flash-message';
 import SqareAd from '../Components/SqareAd';
 import { checkIsPremiumUser } from '../Components/Useinterstitialad';
-import LottieView from "lottie-react-native";
 import LinearGradient from 'react-native-linear-gradient';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
@@ -157,12 +156,8 @@ const CategoryImages = ({ route }: any) => {
     return (
       <View style={{ flex: 1, backgroundColor: colors.white }}>
         <Back categoryName={categoryName} />
-        <View style={styles.loaderContainer}>
-          <LottieView
-            source={require("../assets/flashrunner.json")}
-            autoPlay loop speed={1.4}
-            style={{ width: scale(85), height: scale(85) }}
-          />
+        <View style={{paddingHorizontal: HORIZ_PAD}}>
+          <WallpaperSkeletonGrid columns={NUM_COLUMNS} tile={styles.image} />
         </View>
       </View>
     );
@@ -185,7 +180,7 @@ const CategoryImages = ({ route }: any) => {
               })
             }
           >
-            <Image source={{ uri }} style={styles.image} />
+            <WallpaperImage uri={uri} style={styles.image} thumbnail />
           </TouchableOpacity>
         ))}
       </View>
@@ -207,11 +202,10 @@ const CategoryImages = ({ route }: any) => {
       <FlatList
         data={groups}
         keyExtractor={(_, index) => `group-${index}`}
-        // numColumns={1} — grid is manual; no FlatList column math interference
-        removeClippedSubviews={true}
-        maxToRenderPerBatch={4}
+        maxToRenderPerBatch={3}
+        updateCellsBatchingPeriod={16}
         windowSize={5}
-        initialNumToRender={4}
+        initialNumToRender={2}
         contentContainerStyle={{ paddingHorizontal: HORIZ_PAD, paddingBottom: scale(50) }}
         renderItem={renderGroup}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
@@ -219,11 +213,7 @@ const CategoryImages = ({ route }: any) => {
         onEndReachedThreshold={0.5}
         ListFooterComponent={() => {
           if (loadingMore) {
-            return (
-              <View style={{ paddingVertical: scale(12), alignItems: 'center' }}>
-                <ActivityIndicator size="small" color="#000000" />
-              </View>
-            );
+            return <WallpaperSkeletonGrid columns={NUM_COLUMNS} rows={1} tile={styles.image} />;
           }
           if (!hasMore) {
             return (
@@ -281,18 +271,11 @@ const styles = StyleSheet.create({
     aspectRatio: 9 / 16,
     margin: IMAGE_MARGIN,    // must stay in sync with IMAGE_MARGIN constant above
     borderRadius: 15,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 5,
-    elevation: 6,
+    backgroundColor: '#D4D5EA',
   },
   adWrapper: {
     alignItems: 'center',
     marginBottom: scale(15),
-  },
-  loaderContainer: {
-    flex: 1, justifyContent: 'center', alignItems: 'center',
   },
 });
 

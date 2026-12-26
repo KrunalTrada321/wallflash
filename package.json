@@ -37,7 +37,6 @@
     "react-native-blob-util": "^0.22.2",
     "react-native-create-thumbnail": "^2.1.1",
     "react-native-device-info": "^14.0.4",
-    "react-native-fast-image": "^8.6.3",
     "react-native-filament": "file:vendor/react-native-filament-1.11.0-wallflash.1.tgz",
     "react-native-flash-message": "^0.4.2",
     "react-native-fs": "^2.20.0",

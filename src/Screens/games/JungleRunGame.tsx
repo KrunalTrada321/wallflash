@@ -9,7 +9,6 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import DeviceInfo from 'react-native-device-info';
 import RNFS from 'react-native-fs';
-import {TestIds} from 'react-native-google-mobile-ads';
 import analytics from '@react-native-firebase/analytics';
 import {useSharedValue} from 'react-native-worklets-core';
 import config from '../../../app.json';
@@ -25,7 +24,7 @@ import {wallpaper} from '../../Utils/Wallpaper';
 
 const COVER = require('../../assets/game/jungle-run/cover.jpg');
 const JUNGLE_WALLPAPER = require('../../assets/game/jungle-run/canopy-wallpaper.jpg');
-const rewardedUnit = __DEV__ ? TestIds.REWARDED : config.jungleRun.rewardedAdUnitId || config.openCity.rewardedAdUnitId;
+const rewardedUnit = config.jungleRun.rewardedAdUnitId || config.openCity.rewardedAdUnitId;
 const forest = '#102a21';
 const mint = '#dcebc8';
 const gold = '#ffc66f';

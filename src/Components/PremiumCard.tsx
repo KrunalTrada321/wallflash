@@ -4,14 +4,23 @@ import LinearGradient from "react-native-linear-gradient";
 import Icon from "react-native-vector-icons/MaterialCommunityIcons";
 import { colors } from "../Styling/colors";
 import { scale } from "react-native-size-matters";
+import type {useRewardedAction} from '../Utils/useRewardedAction';
 
 interface PremiumCardProps {
   price?: string;
   onPurchasePress: () => void;
   onWatchAdPress: () => void;
+  adStatus: ReturnType<typeof useRewardedAction>['status'];
 }
 
-const PremiumCard: React.FC<PremiumCardProps> = ({ price, onPurchasePress, onWatchAdPress }) => {
+const PremiumCard: React.FC<PremiumCardProps> = ({ price, onPurchasePress, onWatchAdPress, adStatus }) => {
+  const adLabel = {
+    unavailable: 'Rewarded video unavailable',
+    loading: 'Loading rewarded video…',
+    ready: 'Watch one ad',
+    playing: 'Playing rewarded video…',
+    retry: 'Reload rewarded video',
+  }[adStatus];
   // Diagonal shine reflection sweep across the button
   const shineAnim = useRef(new Animated.Value(0)).current;
   // Glowing border pulse animation for the Watch Ad button
@@ -184,6 +193,7 @@ const PremiumCard: React.FC<PremiumCardProps> = ({ price, onPurchasePress, onWat
           >
             <TouchableOpacity
               onPress={onWatchAdPress}
+              disabled={adStatus !== 'ready' && adStatus !== 'retry'}
               activeOpacity={0.8}
               style={{
                 paddingVertical: scale(13),
@@ -214,7 +224,7 @@ const PremiumCard: React.FC<PremiumCardProps> = ({ price, onPurchasePress, onWat
                     letterSpacing: 0.3,
                   }}
                 >
-                  Watch Ad to Unlock
+                  {adLabel}
                 </Text>
                 <Text
                   style={{
@@ -224,7 +234,7 @@ const PremiumCard: React.FC<PremiumCardProps> = ({ price, onPurchasePress, onWat
                     marginTop: 1,
                   }}
                 >
-                  Instant 30 Minutes Access • Free
+                  30 minutes of Premium wallpaper access
                 </Text>
               </View>
             </TouchableOpacity>

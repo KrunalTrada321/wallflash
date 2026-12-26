@@ -1,17 +1,17 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
   View, FlatList, Image, StyleSheet, RefreshControl, TouchableOpacity, Text, Dimensions,
-  ActivityIndicator
 } from 'react-native';
 import { colors } from '../Styling/colors';
-import { fetchImagesFromFirestore, PAGE_LIMIT, hasMoreDocs } from '../API/ApiHelper';
+import { fetchImagesFromFirestore, PAGE_LIMIT, hasMoreDocs, PREMIUM_WALLPAPER_COLLECTIONS, type PremiumWallpaperCollection } from '../API/ApiHelper';
 import Back from '../Components/Back';
 import { useNavigation } from '@react-navigation/native';
 import { scale } from 'react-native-size-matters';
 import NetInfo from '@react-native-community/netinfo';
+import {WallpaperImage, WallpaperSkeletonGrid} from '../Components/WallpaperImage';
 import FlashMessage, { showMessage } from 'react-native-flash-message';
 import SqareAd from '../Components/SqareAd';
-import LottieView from "lottie-react-native";
+import { checkIsPremiumUser } from '../Components/Useinterstitialad';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 
@@ -24,22 +24,34 @@ const IMAGE_WIDTH  = Math.floor(
 );
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CHUNK = 15; // images per group before an ad
+const CHUNK = 15;
 
 const PrimeImages = ({ route }: any) => {
-  const { categoryName, title } = route.params;
+  const categoryName = PREMIUM_WALLPAPER_COLLECTIONS.find(name => name === route.params?.categoryName);
 
+  if (categoryName) {
+    return <PremiumAlbum key={categoryName} categoryName={categoryName} title={categoryName.slice('Prime'.length)} />;
+  }
+  return (
+    <View style={styles.container}>
+      <Back categoryName="Premium Wallpapers" />
+      <Text style={styles.noMoreText}>Premium collection unavailable.</Text>
+    </View>
+  );
+};
+
+const PremiumAlbum = ({categoryName, title}: {categoryName: PremiumWallpaperCollection; title: string}) => {
   const [images, setImages]           = useState<string[]>([]);
   const [loading, setLoading]         = useState(true);
   const [refreshing, setRefreshing]   = useState(false);
   const [hasMore, setHasMore]         = useState(true);
   const [isConnected, setIsConnected] = useState<boolean | null>(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [isPremium, setIsPremium]     = useState(false);
   const isLoadingMoreRef = useRef(false);
 
   const navigation = useNavigation<any>();
 
-  // ─── Pre-group images into chunks of CHUNK for ad injection (MUST be before any return) ──
   const groups = useMemo(() => {
     const list: string[][] = [];
     for (let i = 0; i < images.length; i += CHUNK) {
@@ -47,6 +59,10 @@ const PrimeImages = ({ route }: any) => {
     }
     return list;
   }, [images]);
+
+  useEffect(() => {
+    checkIsPremiumUser().then(setIsPremium);
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -149,34 +165,34 @@ const PrimeImages = ({ route }: any) => {
     return (
       <View style={{ flex: 1, backgroundColor: colors.white }}>
         <Back categoryName={`${title} 👑`} />
-        <View style={styles.loaderContainer}>
-          <LottieView
-            source={require("../assets/flashrunner.json")}
-            autoPlay loop speed={1.4}
-            style={{ width: scale(85), height: scale(85) }}
-          />
+        <View style={{paddingHorizontal: HORIZ_PAD}}>
+          <WallpaperSkeletonGrid columns={NUM_COLUMNS} tile={styles.image} />
         </View>
       </View>
     );
   }
 
-  const renderGroup = ({ item: group, index: groupIndex }: { item: string[]; index: number }) => (
+  const renderGroup = ({item: group, index: groupIndex}: {item: string[]; index: number}) => (
     <View>
-      {/* Fixed 3-column grid — IMAGE_WIDTH guarantees exactly 3 per row */}
       <View style={styles.gridRow}>
-        {group.map((uri, i) => (
-          <TouchableOpacity
-            key={uri ? `${uri}-${groupIndex}-${i}` : `prime-img-${groupIndex}-${i}`}
-            activeOpacity={0.85}
-            onPress={() => navigation.navigate('FullImageScreen', { imageUri: uri, images: images, initialIndex: images.indexOf(uri), onLoadMore: handleLoadMore })}
-          >
-            <Image source={{ uri }} style={styles.image} />
-          </TouchableOpacity>
-        ))}
+        {group.map((item, i) => {
+          const globalIndex = groupIndex * CHUNK + i;
+          return (
+            <TouchableOpacity
+              key={`${item}-${globalIndex}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${title} wallpaper ${globalIndex + 1}`}
+              activeOpacity={0.85}
+              onPress={() => navigation.navigate('FullImageScreen', {
+                imageUri: item, images, initialIndex: globalIndex, onLoadMore: handleLoadMore,
+              })}>
+              <WallpaperImage uri={item} style={styles.image} thumbnail />
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
-      {/* Ad ONLY after a full set of 15 images (never after partial chunks) */}
-      {group.length >= CHUNK && (
+      {!isPremium && group.length >= CHUNK && (
         <View style={styles.adWrapper}>
           <SqareAd />
         </View>
@@ -191,12 +207,11 @@ const PrimeImages = ({ route }: any) => {
 
       <FlatList
         data={groups}
-        keyExtractor={(_, index) => `group-${index}`}
-        // numColumns={1} — grid is manual; no FlatList column math interference
-        removeClippedSubviews={true}
-        maxToRenderPerBatch={4}
+        keyExtractor={(_, index) => `prime-group-${index}`}
+        maxToRenderPerBatch={3}
+        updateCellsBatchingPeriod={16}
         windowSize={5}
-        initialNumToRender={4}
+        initialNumToRender={2}
         contentContainerStyle={{ paddingHorizontal: HORIZ_PAD, paddingBottom: scale(50) }}
         renderItem={renderGroup}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
@@ -204,11 +219,7 @@ const PrimeImages = ({ route }: any) => {
         onEndReachedThreshold={0.5}
         ListFooterComponent={() => {
           if (loadingMore) {
-            return (
-              <View style={{ paddingVertical: scale(12), alignItems: 'center' }}>
-                <ActivityIndicator size="small" color="#000000" />
-              </View>
-            );
+            return <WallpaperSkeletonGrid columns={NUM_COLUMNS} rows={1} tile={styles.image} />;
           }
           if (!hasMore) {
             return <Text style={styles.noMoreText}>No more images</Text>;
@@ -237,31 +248,25 @@ const styles = StyleSheet.create({
   // ── Manual grid ───────────────────────────────────────────────────────────────
   gridRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',        // wraps into rows of exactly 3
+    flexWrap: 'wrap',
+  },
+  adWrapper: {
+    width: '100%',
+    alignItems: 'center',
+    marginBottom: scale(15),
   },
   image: {
     width: IMAGE_WIDTH,      // pixel-perfect 1/3 — always 3 columns on every device
     aspectRatio: 9 / 16,
     margin: IMAGE_MARGIN,    // must stay in sync with IMAGE_MARGIN constant above
     borderRadius: 15,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 5,
-    elevation: 6,
-  },
-  adWrapper: {
-    alignItems: 'center',
-    marginBottom: scale(15),
+    backgroundColor: '#D4D5EA',
   },
   noMoreText: {
     textAlign: 'center',
     paddingVertical: 10,
     fontSize: scale(16),
     color: 'gray',
-  },
-  loaderContainer: {
-    flex: 1, justifyContent: 'center', alignItems: 'center',
   },
 });
 

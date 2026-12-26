@@ -175,6 +175,7 @@ test('a car call stays queued under the wallet and dispatches once on resume', (
   mockContext = {
     camera: {setLensProjection: noop, lookAt: noop},
     view: {getAspectRatio: () => 2},
+    scene: {addEntities: jest.fn(), removeEntities: jest.fn()},
     renderer: {setClearContent: noop},
     lightManager: {setIntensity: noop, setColor: noop},
     choreographer: {stop: jest.fn()},
@@ -184,13 +185,14 @@ test('a car call stays queued under the wallet and dispatches once on resume', (
       openLocalTransformTransaction: noop, commitLocalTransformTransaction: noop,
     },
   };
-  const paused = {value: false};
+  const paused = {value: true};
   const vehicleCommand = {value: ''};
   const onHud = jest.fn();
+  const onReady = jest.fn();
   const idle = {value: 0};
   let tree;
   const game = renderingEnabled => <CityScene initialPickup={null} initialLocation={null}
-    resumeHarborStage="pickup" renderingEnabled={renderingEnabled} onAssetsLoaded={noop} onHud={onHud}
+    resumeHarborStage="pickup" renderingEnabled={renderingEnabled} onAssetsLoaded={noop} onHud={onHud} onReady={onReady}
     paused={paused} vehicleCommand={vehicleCommand} interaction={idle} harborInteraction={idle}
     jobCommand={{value: {serial: 0}}} availableJobs={{value: []}} engineLevel={idle}
     streetAction={{value: {id: 0}}} equippedWeapon={{value: 'fists'}} joystick={{value: {x: 0, y: 0}}}
@@ -203,9 +205,13 @@ test('a car call stays queued under the wallet and dispatches once on resume', (
     const renderCallback = frameInfo => tree.root.findByType('NativeSurface').props.renderCallback(frameInfo);
     const frame = {timeSinceLastFrame: 1 / 60};
     renderCallback(frame);
+    expect(mockContext.scene.addEntities).toHaveBeenCalled();
+    for (let i = 0; i < 3; i += 1) expect(renderCallback(frame)).toBeUndefined();
+    expect(onReady).not.toHaveBeenCalled();
+    expect(renderCallback(frame)).toBeUndefined();
+    expect(onReady).toHaveBeenCalledTimes(1);
     onHud.mockClear();
 
-    paused.value = true;
     vehicleCommand.value = JSON.stringify({serial: 1, vehicle: 'touring', pad: -1});
     expect(renderCallback(frame)).toBe(false);
     expect(mockContext.choreographer.stop).not.toHaveBeenCalled();

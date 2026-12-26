@@ -105,15 +105,17 @@ export function selectCrowd(
     }
     if (best < 0) break;
     visible[candidates[best]] = true;
-    candidates[best] = -1;
+    // Keep the rank in the buffer and mark this actor as selected.
+    candidates[best] = -2 - candidates[best];
   }
   // Retain identity and animation state when nearby people remain selected.
   for (let slot = 0; slot < slots.length; slot += 1) {
     if (slots[slot] >= 0 && !visible[slots[slot]]) slots[slot] = -2;
   }
-  for (let index = 0; index < people.length; index += 1) {
-    if (!visible[index]) continue;
-    const model = index % modelCount;
+  for (let candidate = 0; candidate < candidates.length; candidate += 1) {
+    if (candidates[candidate] >= -1) continue;
+    const index = -2 - candidates[candidate];
+    const model = candidate % modelCount;
     let found = false;
     for (let slot = model; slot < slots.length; slot += modelCount) {
       if (slots[slot] === index) {found = true; break;}

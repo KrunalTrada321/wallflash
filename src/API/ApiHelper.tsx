@@ -42,6 +42,123 @@ const lastDocs: { [collectionName: string]: QueryDocumentSnapshot<DocumentData> 
 export const hasMoreDocs: { [collectionName: string]: boolean } = {};
 export const PAGE_LIMIT = 15;
 
+export const PREMIUM_WALLPAPER_COLLECTIONS = [
+  'PrimeGod', 'PrimeCars', 'PrimeAnime', 'PrimeDark', 'PrimeGirls',
+  'PrimeMen', 'PrimeNature', 'PrimeQuotes', 'PrimeStock', 'PrimeSuperheroes',
+] as const;
+
+export type PremiumWallpaperCollection = typeof PREMIUM_WALLPAPER_COLLECTIONS[number];
+export type PremiumWallpaperCursors = Partial<Record<PremiumWallpaperCollection, QueryDocumentSnapshot<DocumentData> | null>>;
+
+const PREMIUM_WALLPAPER_PAGE_SIZE = 20;
+
+export async function fetchPremiumWallpaperPage(cursors: PremiumWallpaperCursors) {
+  const pending = PREMIUM_WALLPAPER_COLLECTIONS.filter(name => cursors[name] !== null);
+  const perCollectionLimit = Math.floor(PREMIUM_WALLPAPER_PAGE_SIZE / Math.max(1, pending.length));
+  const results = await Promise.allSettled(pending.map(async name => {
+    const source = collection(db, name);
+    const cursor = cursors[name];
+    const page = cursor
+      ? query(source, startAfter(cursor), limit(perCollectionLimit))
+      : query(source, limit(perCollectionLimit));
+    const {docs} = await getDocs(page);
+    return {
+      name,
+      urls: docs.map(doc => httpUrl(doc.data().url)).filter((url): url is string => Boolean(url)),
+      next: docs.length === perCollectionLimit ? docs[docs.length - 1] : null,
+    };
+  }));
+
+  const nextCursors: PremiumWallpaperCursors = {...cursors};
+  const collections: string[][] = [];
+  let failed = false;
+  for (const result of results) {
+    if (result.status === 'fulfilled') {
+      const {name, urls, next} = result.value;
+      collections.push(urls);
+      nextCursors[name] = next;
+    } else {
+      failed = true;
+    }
+  }
+
+  const urls = Array.from({length: perCollectionLimit}, (_, index) =>
+    collections.flatMap(items => items[index] ? [items[index]] : []),
+  ).flat();
+
+  return {
+    urls,
+    nextCursors,
+    failed,
+    hasMore: PREMIUM_WALLPAPER_COLLECTIONS.some(name => nextCursors[name] !== null),
+  };
+}
+
+export type LiveWallpaper = {
+  id: string;
+  videoUrl: string;
+  previewUrl?: string;
+  thumbnailUrl?: string;
+  title?: string;
+};
+
+export type LiveWallpaperCursor = QueryDocumentSnapshot<DocumentData>;
+
+const LIVE_WALLPAPER_PAGE_SIZE = 12;
+const IMAGE_EXTENSION = /\.(avif|bmp|gif|heic|heif|jpe?g|png|svg|webp)$/i;
+
+function httpUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const url = value.trim();
+  return /^https?:\/\/[^/\s]+/i.test(url) ? url : undefined;
+}
+
+function mediaPath(url: string): string {
+  return url.split(/[?#]/, 1)[0].replace(/%2e/gi, '.');
+}
+
+function videoFileUrl(value: unknown): string | undefined {
+  const url = httpUrl(value);
+  if (!url) {
+    return undefined;
+  }
+  const path = mediaPath(url);
+  // The catalog needs a downloadable video file for Android's wallpaper picker.
+  return IMAGE_EXTENSION.test(path) || /\.(m3u8|mpd)$/i.test(path) ? undefined : url;
+}
+
+export async function fetchLiveWallpaperPage(cursor: LiveWallpaperCursor | null) {
+  const catalog = collection(db, 'LiveWallpapers');
+  const pageQuery = cursor
+    ? query(catalog, startAfter(cursor), limit(LIVE_WALLPAPER_PAGE_SIZE))
+    : query(catalog, limit(LIVE_WALLPAPER_PAGE_SIZE));
+  const {docs} = await getDocs(pageQuery);
+  const items: LiveWallpaper[] = [];
+
+  for (const document of docs) {
+    const data = document.data();
+    const videoUrl = videoFileUrl(data.videoUrl) ?? videoFileUrl(data.url);
+    if (videoUrl) {
+      const legacyUrl = httpUrl(data.url);
+      const coverUrl = legacyUrl && IMAGE_EXTENSION.test(mediaPath(legacyUrl)) ? legacyUrl : undefined;
+      items.push({
+        id: document.id,
+        videoUrl,
+        previewUrl: httpUrl(data.previewUrl),
+        thumbnailUrl: httpUrl(data.thumbnailUrl) ?? coverUrl,
+        title: typeof data.title === 'string' ? data.title.trim() || undefined : undefined,
+      });
+    }
+  }
+
+  return {
+    items,
+    nextCursor: docs.length === LIVE_WALLPAPER_PAGE_SIZE ? docs[docs.length - 1] : null,
+  };
+}
+
 export const fetchImagesFromFirestore = async (
   collections: string[],
   reset: boolean = false
@@ -106,6 +223,7 @@ export interface SeasonData {
   imageUrl?: string;
   simageUrl?: string;
   tag?: string;
+  whatsapp?: boolean;
 }
 
 export const fetchSeasonData = async (): Promise<SeasonData | null> => {
@@ -121,6 +239,7 @@ export const fetchSeasonData = async (): Promise<SeasonData | null> => {
         imageUrl: data?.imageUrl || '',
         simageUrl: data?.simageUrl || '',
         tag: data?.tag || '',
+        whatsapp: Boolean(data?.whatsapp),
       };
     }
     return null;

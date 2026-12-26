@@ -64,7 +64,6 @@ export default function TwinsConnect() {
   const [dialog, setDialog] = useState<'levels' | 'win' | null>(null);
   const [muted, setMuted] = useState(GameSound.isMuted());
   const [advancing, setAdvancing] = useState(false);
-  const advancingRef = useRef(false);
   const completedRef = useRef(0);
   const pathsRef = useRef<Paths>({});
   const strokeRef = useRef<Stroke | null>(null);
@@ -77,6 +76,13 @@ export default function TwinsConnect() {
   const totalCells = puzzle.size * puzzle.size;
   const percent = Math.round(filled / totalCells * 100);
   const { showNaturalAd } = useGameInterstitialAd({ transitionInterval: 4, cooldownSeconds: 90 });
+  useEffect(() => {
+    if (dialog !== 'win' || !advancing) {
+      return;
+    }
+    const timer = setTimeout(() => showNaturalAd(() => setAdvancing(false)), 500);
+    return () => clearTimeout(timer);
+  }, [dialog, advancing, showNaturalAd]);
 
   useFocusEffect(React.useCallback(() => {
     AppOpenAdManager.setGameActive(true);
@@ -125,18 +131,11 @@ export default function TwinsConnect() {
   };
 
   const nextLevel = () => {
-    if (advancingRef.current) return;
     if (level === TOTAL_LEVELS - 1) {
       setDialog('levels');
       return;
     }
-    advancingRef.current = true;
-    setAdvancing(true);
-    showNaturalAd(() => {
-      advancingRef.current = false;
-      setAdvancing(false);
-      goToLevel(level + 1);
-    });
+    goToLevel(level + 1);
   };
 
   const reset = () => {
@@ -171,6 +170,7 @@ export default function TwinsConnect() {
     }
 
     GameSound.playWin();
+    setAdvancing(level + 1 > completedRef.current && level + 1 < TOTAL_LEVELS);
     setDialog('win');
     const nextCompleted = Math.max(completedRef.current, level + 1);
     completedRef.current = nextCompleted;

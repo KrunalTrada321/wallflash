@@ -5,9 +5,8 @@ export const navigationRef = createNavigationContainerRef<any>();
 
 export function navigateToLastTab() {
   if (navigationRef.isReady()) {
-    // Navigate to the last tab of your bottom tabs
     navigationRef.navigate('WallFlash', {
-      screen: 'Premium', // last tab name
+      screen: 'LiveWallpapers',
     });
   }
 }
@@ -17,7 +16,7 @@ export function navigateToLastTab() {
  * Supported target screen names (case-insensitive):
  * - "gamescreen" | "games"
  * - "imagesscreen" | "images" | "home"
- * - "trendingscreen" | "trending"
+ * - "trendingscreen" | "trending" | "trendingfestival"
  * - "videowallpapers" | "livewallpapers"
  * - "categoriesscreen" | "categories"
  * - "premiumscreen" | "premium"
@@ -44,23 +43,22 @@ export function navigateFromNotification(screenInput?: string, params?: any) {
         normalized === 'homescreen'
       ) {
         navigationRef.navigate('WallFlash', { screen: 'Home' });
-      } else if (normalized === 'trendingscreen' || normalized === 'trending') {
+      } else if (normalized === 'trendingscreen' || normalized === 'trending' || normalized === 'trendingfestival') {
         navigationRef.dispatch(StackActions.popTo('Drawer', {
           screen: 'WallFlash',
-          params: { screen: 'Trending', params: { screen: 'TrendingFestival' } },
+          params: { screen: 'Trending' },
         }));
       } else if (normalized === 'videowallpapers' || normalized === 'livewallpapers') {
         navigationRef.dispatch(StackActions.popTo('Drawer', {
           screen: 'WallFlash',
-          params: { screen: 'Trending', params: { screen: 'LiveWallpapers' } },
+          params: { screen: 'LiveWallpapers' },
         }));
       } else if (
         normalized === 'categoriesscreen' ||
         normalized === 'categories' ||
-        normalized === 'category'
-      ) {
-        navigationRef.navigate('WallFlash', { screen: 'Categories' });
-      } else if (
+        normalized === 'category' ||
+        normalized === 'categoryimages' ||
+        normalized === 'primecategories' ||
         normalized === 'premiumscreen' ||
         normalized === 'premium' ||
         normalized === 'prime' ||

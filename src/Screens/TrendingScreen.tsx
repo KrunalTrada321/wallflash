@@ -9,7 +9,6 @@ import {
   Text,
   TouchableOpacity,
   ActivityIndicator,
-  ImageBackground,
   SafeAreaView,
   StatusBar,
   Linking,
@@ -17,27 +16,29 @@ import {
   ScrollView
 } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
+import {WallpaperImage, WallpaperSkeletonGrid} from '../Components/WallpaperImage';
 import { scale } from 'react-native-size-matters';
 import { useNavigation } from '@react-navigation/native';
 import { colors } from '../Styling/colors';
-import LottieView from "lottie-react-native";
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { fetchImagesFromFirestore, fetchSeasonData, SeasonData, PAGE_LIMIT, hasMoreDocs } from '../API/ApiHelper';
 import SqareAd from '../Components/SqareAd';
 
 const CUSTOM_SERVICES_FORM_URL = 'https://forms.gle/KvDgYcG8yD5Vq1Pd8';
+const WHATSAPP_NUMBER = '919313897902';
+const WHATSAPP_MESSAGE = "Hi! I'm interested in your custom app, website, or design services from WallFlash.";
+const WHATSAPP_CONTACT_URL = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(WHATSAPP_MESSAGE)}`;
 
-const handleOpenServicesForm = async () => {
+const handleOpenServicesContact = async (useWhatsApp?: boolean) => {
+  const targetUrl = useWhatsApp ? WHATSAPP_CONTACT_URL : CUSTOM_SERVICES_FORM_URL;
   try {
-    const supported = await Linking.canOpenURL(CUSTOM_SERVICES_FORM_URL);
-    if (supported) {
-      await Linking.openURL(CUSTOM_SERVICES_FORM_URL);
-    } else {
-      await Linking.openURL(CUSTOM_SERVICES_FORM_URL);
-    }
+    await Linking.openURL(targetUrl);
   } catch (err) {
-    console.log('Error opening custom services form:', err);
+    if (useWhatsApp) {
+      await Linking.openURL(CUSTOM_SERVICES_FORM_URL).catch(() => {});
+    }
+    console.log('Error opening custom services contact:', err);
   }
 };
 
@@ -61,6 +62,7 @@ const TrendingScreen = () => {
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [isConnected, setIsConnected] = useState<boolean | null>(true);
   const [isServicesModalOpen, setIsServicesModalOpen] = useState<boolean>(false);
+  const [openingContact, setOpeningContact] = useState<boolean>(false);
 
   const navigation = useNavigation<any>();
   const hasFetched = useRef(false);
@@ -156,12 +158,8 @@ const TrendingScreen = () => {
   // ─── Initial Loader ──────────────────────────────────────────────────────
   if (loading && images.length === 0 && !seasonData) {
     return (
-      <View style={styles.loaderContainer}>
-        <LottieView
-          source={require("../assets/flashrunner.json")}
-          autoPlay loop speed={1.4}
-          style={{ width: scale(85), height: scale(85) }}
-        />
+      <View style={{flex: 1, paddingHorizontal: CONTAINER_PAD, backgroundColor: colors.background}}>
+        <WallpaperSkeletonGrid columns={NUM_COLUMNS} tile={styles.image} />
       </View>
     );
   }
@@ -188,12 +186,8 @@ const TrendingScreen = () => {
         {/* Rectangle Festival Banner from SeasonData */}
         {bannerUri ? (
           <View style={styles.bannerContainer}>
-            <ImageBackground
-              source={{ uri: bannerUri }}
-              style={styles.bannerImage}
-              imageStyle={styles.bannerImageStyle}
-              resizeMode="cover"
-            >
+            <View style={styles.bannerImage}>
+              <WallpaperImage uri={bannerUri} style={StyleSheet.absoluteFillObject} thumbnail />
               <LinearGradient
                 colors={[
                   'rgba(0,0,0,0.1)',
@@ -213,7 +207,7 @@ const TrendingScreen = () => {
                   ) : null}
                 </View>
               </LinearGradient>
-            </ImageBackground>
+            </View>
           </View>
         ) : null}
 
@@ -293,7 +287,7 @@ const TrendingScreen = () => {
               })
             }
           >
-            <Image source={{ uri: item }} style={styles.image} />
+            <WallpaperImage uri={item} style={styles.image} thumbnail />
           </TouchableOpacity>
         ))}
       </View>
@@ -314,21 +308,20 @@ const TrendingScreen = () => {
         data={groups}
         keyExtractor={(_, index) => `trending-group-${index}`}
         renderItem={renderGroup}
-        removeClippedSubviews={true}
-        maxToRenderPerBatch={4}
+        maxToRenderPerBatch={3}
+        updateCellsBatchingPeriod={16}
         windowSize={5}
-        initialNumToRender={4}
+        initialNumToRender={2}
         ListHeaderComponent={renderHeader}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: CONTAINER_PAD, paddingBottom: scale(20) }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.flashColor} />}
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.5}
+        ListEmptyComponent={loading ? <WallpaperSkeletonGrid columns={NUM_COLUMNS} tile={styles.image} /> : null}
         ListFooterComponent={
           loadingMore ? (
-            <View style={{ paddingVertical: scale(20), alignItems: 'center', justifyContent: 'center' }}>
-              <ActivityIndicator size="small" color={colors.flashColor} />
-            </View>
+            <WallpaperSkeletonGrid columns={NUM_COLUMNS} rows={1} tile={styles.image} />
           ) : !hasMore && images.length > 0 ? (
             <View style={{ alignItems: 'center', marginVertical: scale(15) }}>
               <Text style={styles.endText}>You're all caught up ✨</Text>
@@ -447,11 +440,18 @@ const TrendingScreen = () => {
 
               {/* Primary Action Button (Instagram Pink Gradient) */}
               <TouchableOpacity
-                style={styles.sheetCtaButton}
+                style={[styles.sheetCtaButton, openingContact && { opacity: 0.75 }]}
                 activeOpacity={0.85}
-                onPress={() => {
-                  setIsServicesModalOpen(false);
-                  handleOpenServicesForm();
+                disabled={openingContact}
+                onPress={async () => {
+                  setOpeningContact(true);
+                  try {
+                    await new Promise<void>(resolve => setTimeout(resolve, 250));
+                    await handleOpenServicesContact(seasonData?.whatsapp);
+                  } finally {
+                    setOpeningContact(false);
+                    setIsServicesModalOpen(false);
+                  }
                 }}
               >
                 <LinearGradient
@@ -460,8 +460,17 @@ const TrendingScreen = () => {
                   end={{ x: 1, y: 0 }}
                   style={styles.sheetCtaGradient}
                 >
-                  <Text style={styles.sheetCtaText}>Contact Us / Get a Quote</Text>
-                  <Ionicons name="arrow-forward" size={scale(14)} color="#FFFFFF" />
+                  {openingContact ? (
+                    <>
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                      <Text style={styles.sheetCtaText}>Opening...</Text>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.sheetCtaText}>Contact Us / Get a Quote</Text>
+                      <Ionicons name={seasonData?.whatsapp ? 'logo-whatsapp' : 'arrow-forward'} size={scale(14)} color="#FFFFFF" />
+                    </>
+                  )}
                 </LinearGradient>
               </TouchableOpacity>
             </LinearGradient>
@@ -524,9 +533,6 @@ const styles = StyleSheet.create({
     minHeight: scale(220),
     borderRadius: scale(18),
     overflow: 'hidden',
-  },
-  bannerImageStyle: {
-    borderRadius: scale(18),
   },
   bannerGradient: {
     width: '100%',
@@ -604,6 +610,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   adWrapper: {
+    width: '100%',
     alignItems: 'center',
     marginVertical: scale(8),
   },
@@ -613,11 +620,6 @@ const styles = StyleSheet.create({
     margin: IMAGE_MARGIN,
     borderRadius: scale(13),
     backgroundColor: '#D1D5DB',
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
   },
   cleanAdCard: {
     width: '100%',
@@ -825,6 +827,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    minHeight: scale(44),
     paddingVertical: scale(12),
     gap: scale(6),
   },
@@ -833,12 +836,6 @@ const styles = StyleSheet.create({
     fontSize: scale(13),
     fontWeight: '800',
     letterSpacing: 0.3,
-  },
-  loaderContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: colors.background,
   },
   noInternetContainer: {
     flex: 1,

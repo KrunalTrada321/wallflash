@@ -338,10 +338,11 @@ function carFits(x: number, z: number, yaw: number, traffic: readonly TrafficPos
 }
 
 export function pointClearOfVehicles(x: number, z: number, oldX: number, oldZ: number,
-  traffic: readonly TrafficPosition[], personal: TrafficPosition | null) {
+  traffic: readonly TrafficPosition[], personal: TrafficPosition | null, nearby?: readonly number[]) {
   'worklet';
-  for (let i = -1; i < traffic.length; i += 1) {
-    const car = i < 0 ? personal : traffic[i];
+  const count = nearby ? nearby.length : traffic.length;
+  for (let i = -1; i < count; i += 1) {
+    const car = i < 0 ? personal : traffic[nearby ? nearby[i] : i];
     if (!car || car.state === 'claimed' || (car.altitude ?? 0) > 3) continue;
     const dx = x - car.x; const dz = z - car.z;
     const halfLength = (car.length ?? 4.56) / 2 + 0.35;

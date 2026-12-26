@@ -2,6 +2,7 @@ import { View, Text, ScrollView, StyleSheet, TextStyle, ViewStyle, TouchableOpac
 import React from 'react';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import Back from '../Components/Back';
+import {refreshAdsConsent, showAdsPrivacyOptions, useAdsPrivacy} from '../Utils/AdsPrivacy';
 
 const colors = {
   background: '#272727', // Dark mode background
@@ -11,6 +12,7 @@ const colors = {
 };
 
 const TermsPrivacy = () => {
+  const {privacyOptionsRequired, updating, error} = useAdsPrivacy();
   
   
     const handleEmailPress = () => {
@@ -36,7 +38,7 @@ const TermsPrivacy = () => {
 
         <Text style={styles.subHeader}>2. Intellectual Property</Text>
         <Text style={styles.description}>
-          All wallpapers are either freely licensed or obtained from open sources. If you believe any content infringes your rights, contact us immediately.
+          Wallpaper rights belong to their respective owners. If you believe content infringes your rights, contact us.
         </Text>
 
         <Text style={styles.subHeader}>3. Limitations of Liability</Text>
@@ -53,13 +55,32 @@ const TermsPrivacy = () => {
 
         <Text style={styles.subHeader}>1. Data Collection</Text>
         <Text style={styles.description}>
-          We do not collect personal data. The app may use analytics to improve the user experience.
+          WallFlash uses Firebase Analytics to measure app and game usage. Analytics can process app interactions and device information to help us understand how features are used.
         </Text>
 
         <Text style={styles.subHeader}>2. Third-Party Services</Text>
         <Text style={styles.description}>
-          We may display ads from third-party networks. These services may collect user data as per their policies.
+          WallFlash uses Google AdMob and its advertising partners, including Meta and Unity, to deliver ads and measure their performance. Depending on your device and privacy choices, these services can collect and share information such as IP addresses, device or advertising identifiers, app interactions, and diagnostics for advertising, measurement, and fraud prevention.
         </Text>
+        <TouchableOpacity accessibilityRole="link"
+          onPress={() => Linking.openURL('https://policies.google.com/technologies/partner-services')}>
+          <Text style={styles.infoText}>How Google uses data from partner apps</Text>
+        </TouchableOpacity>
+        {(privacyOptionsRequired || error) && (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityState={{disabled: updating, busy: updating}}
+            disabled={updating}
+            onPress={privacyOptionsRequired ? showAdsPrivacyOptions : refreshAdsConsent}
+            style={styles.infoCard}>
+            <Text style={styles.infoText}>
+              {updating ? 'Loading privacy options…' : privacyOptionsRequired ? 'Ad privacy options' : 'Retry ad privacy setup'}
+            </Text>
+          </TouchableOpacity>
+        )}
+        {error && (
+          <Text accessibilityLiveRegion="polite" style={styles.description}>Ad privacy setup couldn’t finish. Please try again.</Text>
+        )}
 
         <Text style={styles.subHeader}>3. Contact for Privacy Concerns</Text>
         <Text style={styles.description}>

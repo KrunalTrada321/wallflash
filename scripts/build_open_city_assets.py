@@ -1498,7 +1498,7 @@ if __name__ == "__main__":
     make_helicopter().write("dispatch_helicopter")
     make_rotor().write("helicopter_rotor")
     make_ripple().write("ripple", unlit=True)
-    make_city_expansion().write("city_expansion", chunk_size=105, output=SCENE_MODELS)
+    make_city_expansion().write("city_expansion", chunk_size=112, output=SCENE_MODELS)
     write_traffic_signals()
     make_flight_cape().write("flight_cape", unlit=True, output=SCENE_MODELS)
     for character in ("hero", "courier", "runner"):

@@ -1,339 +1,282 @@
-import React, { useState, useEffect } from "react";
+import {WallpaperImage, WallpaperSkeleton} from '../Components/WallpaperImage';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
-  View,
-  ActivityIndicator,
-  TouchableOpacity,
-  Text,
-  StyleSheet,
-  PermissionsAndroid,
-  Platform,
-  Alert,
-} from "react-native";
-import Video from "react-native-video";
-import Icon from "react-native-vector-icons/Ionicons";
-import RNFetchBlob from "react-native-blob-util";
-import { CameraRoll } from "@react-native-camera-roll/camera-roll";
-import { colors } from "../Styling/colors";
-import { scale } from "react-native-size-matters";
-import { showMessage } from "react-native-flash-message";
-import GameSound from "../Utils/GameSoundEffects";
-import { useGameInterstitialAd } from "../Components/Useinterstitialad";
-import { useLiveWallpaper, wallpaper } from "../Utils/Wallpaper";
+  ActivityIndicator, Alert, AppState, PermissionsAndroid, Platform, Pressable, StyleSheet, Text, View,
+} from 'react-native';
+import {useIsFocused, useNavigation, useRoute, type RouteProp} from '@react-navigation/native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import Video, {ViewType} from 'react-native-video';
+import Ionicons from 'react-native-vector-icons/Ionicons';
+import LinearGradient from 'react-native-linear-gradient';
+import {scale} from 'react-native-size-matters';
+import RNFetchBlob from 'react-native-blob-util';
+import {CameraRoll} from '@react-native-camera-roll/camera-roll';
+import FlashMessage, {showMessage} from 'react-native-flash-message';
+import type {LiveWallpaper} from '../API/ApiHelper';
+import {colors} from '../Styling/colors';
+import GameSound from '../Utils/GameSoundEffects';
+import {useLiveWallpaper, wallpaper} from '../Utils/Wallpaper';
 
-const FullVideoScreen = ({ route, navigation }: any) => {
-  const { videoUrl, videos } = route.params;
+type VideoRoute = RouteProp<{
+  Detail: {liveWallpaper?: LiveWallpaper; videoUrl?: string; videos?: string[]};
+}, 'Detail'>;
 
-  const initialIndex = videos.findIndex((v: string) => v === videoUrl);
-  const [currentIndex, setCurrentIndex] = useState(initialIndex);
-  const [videoLoading, setVideoLoading] = useState(true);
-  const [buffering, setBuffering] = useState(false);
-  const { showNaturalAd } = useGameInterstitialAd({ transitionInterval: 1, cooldownSeconds: 35 });
+const PLAYBACK_BUFFER = {cacheSizeMB: 32};
+const VIDEO_EXTENSIONS: Record<string, string> = {
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
+  'video/3gpp': '3gp',
+  'video/x-matroska': 'mkv',
+};
 
+function downloadExtension(url: string, contentType: string) {
+  return VIDEO_EXTENSIONS[contentType]
+    ?? /\.(mp4|mov|m4v|webm|3gp|mkv)$/i.exec(url.split(/[?#]/, 1)[0])?.[1].toLowerCase()
+    ?? 'mp4';
+}
+
+export default function FullVideoScreen() {
+  const navigation = useNavigation();
+  const focused = useIsFocused();
+  const insets = useSafeAreaInsets();
+  const {liveWallpaper, videoUrl, videos = []} = useRoute<VideoRoute>().params ?? {};
+  const [currentIndex, setCurrentIndex] = useState(() => Math.max(0, videos.indexOf(videoUrl ?? '')));
+  const currentVideo = liveWallpaper?.videoUrl ?? videos[currentIndex] ?? videoUrl;
   const [paused, setPaused] = useState(false);
-  const [showPauseIcon, setShowPauseIcon] = useState(false);
-
+  const [ready, setReady] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const { settingLiveWallpaper, setLiveWallpaper } = useLiveWallpaper();
+  const [progress, setProgress] = useState<number | null>(null);
+  const [wallpaperApplied, setWallpaperApplied] = useState(false);
+  const [appState, setAppState] = useState(AppState.currentState);
+  const previewMessage = useRef<FlashMessage>(null);
+  const downloadInFlight = useRef(false);
+  const {settingLiveWallpaper, setLiveWallpaper} = useLiveWallpaper();
+  const source = useMemo(() => ({uri: currentVideo, bufferConfig: PLAYBACK_BUFFER}), [currentVideo]);
+  const canBrowse = !liveWallpaper && videos.length > 1;
 
-  const currentVideo = videos[currentIndex];
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', setAppState);
+    return () => subscription.remove();
+  }, []);
 
-  const goPrev = () => {
-    if (currentIndex > 0) {
-      setVideoLoading(true);
-      setCurrentIndex((prev: number) => prev - 1);
+  useEffect(() => {
+    if (!wallpaperApplied || !focused || appState !== 'active') {
+      return;
+    }
+    previewMessage.current?.showMessage({
+      message: 'Success',
+      description: 'Wallpaper set successfully!',
+      type: 'success',
+      style: {borderRadius: 15, marginTop: scale(40), marginHorizontal: scale(20)},
+    });
+    GameSound.playSetWallpaperSuccess();
+    setWallpaperApplied(false);
+  }, [appState, focused, wallpaperApplied]);
+
+  const changeVideo = (index: number) => {
+    setReady(false);
+    setBuffering(false);
+    setFailed(false);
+    setCurrentIndex(index);
+  };
+
+  const apply = async () => {
+    if (!currentVideo || downloadInFlight.current) {
+      return;
+    }
+    if (await setLiveWallpaper(currentVideo)) {
+      setWallpaperApplied(true);
     }
   };
 
-  const goNext = () => {
-    if (currentIndex < videos.length - 1) {
-      setVideoLoading(true);
-      setCurrentIndex((prev: number) => prev + 1);
+  const download = async () => {
+    if (!currentVideo || downloadInFlight.current || settingLiveWallpaper) {
+      return;
     }
-  };
-
-  // Permission Handling
-  // const requestPermission = async () => {
-  //   if (Platform.OS !== "android") return true;
-
-  //   if (Platform.Version >= 33) {
-  //     const statuses = await PermissionsAndroid.requestMultiple([
-  //       PermissionsAndroid.PERMISSIONS.READ_MEDIA_VIDEO,
-  //     ]);
-  //     return (
-  //       statuses[PermissionsAndroid.PERMISSIONS.READ_MEDIA_VIDEO] ===
-  //       PermissionsAndroid.RESULTS.GRANTED
-  //     );
-  //   } else {
-  //     const status = await PermissionsAndroid.request(
-  //       PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE
-  //     );
-  //     return status === PermissionsAndroid.RESULTS.GRANTED;
-  //   }
-  // };
-
-  // Download + Save using CameraRoll
-  const downloadVideo = async () => {
-    // const hasPermission = await requestPermission();
-    // if (!hasPermission) {
-    //   Alert.alert("Permission Denied", "Cannot save video without permission.");
-    //   return;
-    // }
- 
+    downloadInFlight.current = true;
+    setDownloading(true);
+    setProgress(null);
+    const {fs} = RNFetchBlob;
+    const basePath = `${fs.dirs.CacheDir}/WallFlash_${Date.now()}`;
+    let temporaryPath = `${basePath}.download`;
     try {
-      setDownloading(true);
-      setProgress(0);
+      if (Platform.OS === 'android' && Platform.Version < 29) {
+        const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE);
+        if (permission !== PermissionsAndroid.RESULTS.GRANTED) {
+          Alert.alert('Storage permission needed', 'Allow storage access to save the video to your gallery.');
+          return;
+        }
+      }
 
-      const { fs } = RNFetchBlob;
-      const { CacheDir } = fs.dirs;
-      const path = `${CacheDir}/WallFlash_${Date.now()}.mp4`;
-
-      const task = RNFetchBlob.config({
-        fileCache: true,
-        appendExt: "mp4",
-        path,
-      }).fetch("GET", currentVideo);
-
-      task.progress((received: any, total: any) => {
-        setProgress(Math.floor((Number(received) / Number(total)) * 100));
+      const task = RNFetchBlob.config({path: temporaryPath, timeout: 60000}).fetch('GET', currentVideo);
+      task.progress({interval: 300}, (received, total) => {
+        const length = Number(total);
+        if (length > 0) {
+          setProgress(Math.min(100, Math.floor(Number(received) / length * 100)));
+        }
       });
-
-      const res = await task;
-      console.log("Downloaded to:", res.path());
-
-      const savedUri = await CameraRoll.save(res.path(), {
-        type: "video",
-        album: "WallFlash",
-      });
-
-      console.log("Saved to Gallery:", savedUri);
+      const response = await task;
+      const {status, headers} = response.info();
+      const contentType = String(Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-type')?.[1] ?? '')
+        .split(';', 1)[0].trim().toLowerCase();
+      if (status < 200 || status >= 300 || /^(image\/|text\/|application\/json)/.test(contentType)) {
+        throw new Error('The video file could not be downloaded.');
+      }
+      const galleryPath = `${basePath}.${downloadExtension(currentVideo, contentType)}`;
+      await fs.mv(temporaryPath, galleryPath);
+      temporaryPath = galleryPath;
+      await CameraRoll.save(`file://${galleryPath}`, Platform.OS === 'android'
+        ? {type: 'video', album: 'WallFlash'} : {type: 'video'});
       GameSound.playDownloadSuccess();
-      showMessage({
-        message: "Success 🎉",
-        description: "Video saved to Gallery!",
-        type: "success",
-        style: { borderRadius: 15, marginTop: scale(55), marginHorizontal: scale(20) },
-      });  
-      
-      setProgress(100);
-      // High-intent video download: show interstitial with 35s cooldown
-      setTimeout(() => {
-        showNaturalAd();
-      }, 400);
-    } catch (err) {
-      console.log("Download error:", err);
-   
-      showMessage({
-        message: "Error",
-        description: "Failed to download video",
-        type: "danger",
-        style: { borderRadius: 15, marginTop: scale(55), marginHorizontal: scale(20) },
-      }); 
-
+      showMessage({message: 'Video saved to your gallery', type: 'success'});
+    } catch {
+      showMessage({message: 'Couldn’t download the video', description: 'Please try again.', type: 'danger'});
     } finally {
+      await fs.unlink(temporaryPath).catch(() => {});
+      downloadInFlight.current = false;
       setDownloading(false);
     }
   };
 
-  // Show pause icon for 2 seconds when resuming playback
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (!paused && showPauseIcon) {
-      timer = setTimeout(() => {
-        setShowPauseIcon(false);
-      }, 600); // hide after 2 sec
-    }
-    return () => clearTimeout(timer);
-  }, [paused, showPauseIcon]);
-
-  const togglePlayPause = () => {
-    if (paused) {
-      setPaused(false);
-      setShowPauseIcon(true);
-    } else {
-      setPaused(true);
-      setShowPauseIcon(false);
-    }
-  };
-
   return (
-    <View style={{ flex: 1, backgroundColor: colors.black }}>
-      <TouchableOpacity
-        activeOpacity={1}
-        style={{ flex: 1 }}
-        onPress={togglePlayPause}
-      >
+    <View style={styles.screen}>
+      {currentVideo && (
         <Video
-          source={{ uri: currentVideo }}
+          key={`${currentVideo}:${attempt}`}
+          source={source}
           style={StyleSheet.absoluteFill}
+          viewType={ViewType.TEXTURE}
           resizeMode="cover"
           repeat
-          paused={paused || settingLiveWallpaper}
-          onLoadStart={() => setVideoLoading(true)}
-          onLoad={() => setVideoLoading(false)}
-          onBuffer={({ isBuffering }) => setBuffering(isBuffering)}
-          onError={(e) => console.log("Video error:", e)}
+          muted={Boolean(liveWallpaper)}
+          paused={paused || !focused || settingLiveWallpaper}
+          onReadyForDisplay={() => setReady(true)}
+          onBuffer={({isBuffering}) => setBuffering(isBuffering)}
+          onError={() => setFailed(true)}
         />
+      )}
+      {!ready && !failed && currentVideo && (liveWallpaper?.thumbnailUrl ? (
+        <WallpaperImage uri={liveWallpaper.thumbnailUrl} style={StyleSheet.absoluteFillObject} />
+      ) : (
+        <WallpaperSkeleton style={StyleSheet.absoluteFillObject} />
+      ))}
 
-        {/* Loading Indicator */}
-        {(videoLoading || buffering) && (
-          <ActivityIndicator
-            size="large"
-            color={colors.redLight}
-            pointerEvents="none"
-            style={StyleSheet.absoluteFill}
-          />
-        )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={paused ? 'Play video' : 'Pause video'}
+        disabled={!ready || failed}
+        onPress={() => setPaused(value => !value)}
+        style={[StyleSheet.absoluteFill, styles.center]}>
+        {currentVideo && ready && !failed && buffering && !paused &&
+          <ActivityIndicator size="large" color={colors.flashColor} />}
+        {paused && ready && !failed && <Ionicons name="play-circle" size={68} color={colors.white} />}
+      </Pressable>
 
-        {/* Play / Pause Overlay (Center Big Icon) */}
-        {paused && (
-          <Icon
-            name="play-circle"
-            size={90}
-            color="white"
-            style={styles.centerIcon}
-          />
-        )}
-        {!paused && showPauseIcon && (
-          <Icon
-            name="pause-circle"
-            size={90}
-            color="white"
-            style={styles.centerIcon}
-          />
-        )}
-      </TouchableOpacity>
-
-      {/* Close Button */}
-      <TouchableOpacity activeOpacity={0.7}
-        style={styles.closeButton}
-        onPress={() => navigation.goBack()}
-      >
-        <Icon name="close" size={25} color={colors.primary} />
-      </TouchableOpacity>
-
-      {wallpaper && currentVideo && (
-        <TouchableOpacity
-          accessibilityRole="button"
-          style={styles.liveWallpaperButton}
-          disabled={settingLiveWallpaper}
-          onPress={() => setLiveWallpaper(currentVideo)}
-        >
-          {settingLiveWallpaper && <ActivityIndicator size="small" color={colors.white} />}
-          <Text style={styles.liveWallpaperText}>
-            {settingLiveWallpaper ? "Preparing wallpaper…" : "Set Live Wallpaper"}
-          </Text>
-        </TouchableOpacity>
+      {(failed || !currentVideo) && (
+        <View style={styles.error}>
+          <Text style={styles.errorText}>Video preview unavailable</Text>
+          {currentVideo && (
+            <Pressable accessibilityRole="button" onPress={() => {
+              setReady(false);
+              setBuffering(false);
+              setFailed(false);
+              setAttempt(value => value + 1);
+            }}>
+              <Text style={styles.retry}>Try again</Text>
+            </Pressable>
+          )}
+        </View>
       )}
 
-      {/* Bottom Controls */}
-      <View style={styles.bottomBar}>
-        {/* Prev */}
-        <TouchableOpacity
-          style={[styles.controlButton, currentIndex === 0 && { opacity: 0.3 }]}
-          onPress={goPrev}
-          disabled={currentIndex === 0}
-        >
-          <Icon name="chevron-back-circle" size={40} color="white" />
-        </TouchableOpacity>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Back"
+        onPress={() => navigation.goBack()}
+        style={[styles.back, {top: insets.top + 12}]}>
+        <Ionicons name="chevron-back" size={24} color={colors.white} />
+      </Pressable>
 
-        {/* Play / Pause Button */}
-        <TouchableOpacity style={styles.controlButton} onPress={togglePlayPause}>
-          {paused ? (
-            <Icon name="play-circle" size={40} color="white" />
-          ) : (
-            <Icon name="pause-circle" size={40} color="white" />
+      {currentVideo && (
+        <LinearGradient colors={['transparent', 'rgba(0,0,0,0.85)']}
+          style={[styles.controls, {paddingBottom: insets.bottom + 16}]}>
+          {liveWallpaper?.title && <Text numberOfLines={2} style={styles.title}>{liveWallpaper.title}</Text>}
+          {canBrowse && (
+            <View style={styles.actions}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Previous video" disabled={currentIndex === 0}
+                onPress={() => changeVideo(currentIndex - 1)} style={styles.iconButton}>
+                <Ionicons name="chevron-back" size={22} color={currentIndex === 0 ? colors.gray : colors.white} />
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Next video" disabled={currentIndex >= videos.length - 1}
+                onPress={() => changeVideo(currentIndex + 1)} style={styles.iconButton}>
+                <Ionicons name="chevron-forward" size={22} color={currentIndex >= videos.length - 1 ? colors.gray : colors.white} />
+              </Pressable>
+            </View>
           )}
-        </TouchableOpacity>
-
-        {/* Download */}
-        <TouchableOpacity
-          style={styles.controlButton}
-          onPress={downloadVideo}
-          disabled={downloading}
-        >
-          {downloading ? (
-            <Text style={{ color: "white", fontSize: 16 }}>{progress}%</Text>
-          ) : (
-            <Icon name="download-outline" size={36} color="white" />
-          )}
-        </TouchableOpacity>
-
-        {/* Next */}
-        <TouchableOpacity
-          style={[
-            styles.controlButton,
-            currentIndex === videos.length - 1 && { opacity: 0.3 },
-          ]}
-          onPress={goNext}
-          disabled={currentIndex === videos.length - 1}
-        >
-          <Icon name="chevron-forward-circle" size={40} color="white" />
-        </TouchableOpacity>
-      </View>
-
-
+          <View style={styles.actions}>
+            {wallpaper && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{busy: settingLiveWallpaper}}
+                disabled={settingLiveWallpaper || downloading}
+                onPress={apply}
+                style={({pressed}) => [styles.action, styles.apply, (pressed || downloading) && styles.dimmed]}>
+                {settingLiveWallpaper ? <ActivityIndicator size="small" color={colors.primary} /> :
+                  <Ionicons name="phone-portrait-outline" size={19} color={colors.primary} />}
+                <Text style={styles.applyLabel}>{settingLiveWallpaper ? 'Preparing…' : 'Set Live Wallpaper'}</Text>
+              </Pressable>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Download video"
+              accessibilityState={{busy: downloading}}
+              disabled={downloading || settingLiveWallpaper}
+              onPress={download}
+              style={({pressed}) => [styles.action, styles.download, (pressed || settingLiveWallpaper) && styles.dimmed]}>
+              {downloading ? <ActivityIndicator size="small" color={colors.white} /> :
+                <Ionicons name="download-outline" size={21} color={colors.white} />}
+              <Text style={styles.downloadLabel}>{downloading
+                ? progress === null ? 'Saving…' : `${progress}%`
+                : 'Download'}</Text>
+            </Pressable>
+          </View>
+        </LinearGradient>
+      )}
+      <FlashMessage ref={previewMessage} position="top" canRegisterAsDefault={false} />
     </View>
   );
-};
-
-export default FullVideoScreen;
+}
 
 const styles = StyleSheet.create({
-  closeButton: {
-    position: "absolute",
-    top: 40,
-    right: 20,
-    width: 45,
-    height: 45,
-    borderRadius: 20,
-    backgroundColor: colors.white, // use your primary color here
-    justifyContent: "center",
-    alignItems: "center",
-    elevation: 5, // shadow for Android
-    shadowColor: "#000", // shadow for iOS
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 3,
+  screen: {flex: 1, backgroundColor: colors.black, alignItems: 'center', justifyContent: 'center'},
+  center: {alignItems: 'center', justifyContent: 'center'},
+  back: {
+    position: 'absolute', left: 16, width: 44, height: 44, borderRadius: 22,
+    backgroundColor: colors.black_transparant, justifyContent: 'center', alignItems: 'center',
   },
-
-  bottomBar: {
-    position: "absolute",
-    bottom: 0,
-    alignSelf: "center",
-    zIndex: 999,
-    height: 65,
-    borderRadius: 50,
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.primary,
-    paddingHorizontal: 20,
+  error: {
+    maxWidth: '85%', alignItems: 'center', backgroundColor: colors.black_transparant,
+    padding: 16, borderRadius: 14,
   },
-  controlButton: {
-    padding: 10,
+  errorText: {color: colors.white, fontSize: 16, fontWeight: '700', textAlign: 'center'},
+  retry: {color: colors.flashColor, fontWeight: '700', padding: 10},
+  controls: {position: 'absolute', bottom: 0, width: '100%', paddingTop: 38, paddingHorizontal: 14},
+  title: {
+    color: colors.white, fontSize: 21, fontWeight: '800', textAlign: 'center',
+    marginBottom: 12,
   },
-  liveWallpaperButton: {
-    position: "absolute",
-    bottom: 68,
-    alignSelf: "center",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 24,
-    backgroundColor: colors.primary,
+  actions: {flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'center'},
+  action: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
+    paddingHorizontal: 13, paddingVertical: 13, minHeight: 48, borderRadius: 23,
   },
-  liveWallpaperText: {
-    color: colors.white,
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  centerIcon: {
-    position: "absolute",
-    top: "50%",
-    left: "50%",
-    transform: [{ translateX: -45 }, { translateY: -45 }],
-    zIndex: 999,
-  },
+  apply: {backgroundColor: colors.flashColor},
+  applyLabel: {color: colors.primary, fontWeight: '800'},
+  download: {backgroundColor: 'rgba(32,34,43,0.95)', borderColor: '#555766', borderWidth: 1},
+  downloadLabel: {color: colors.white, fontWeight: '700'},
+  dimmed: {opacity: 0.6},
+  iconButton: {padding: 8},
 });

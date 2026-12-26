@@ -1,8 +1,8 @@
+import {WallpaperImage} from '../Components/WallpaperImage';
 import React, { useState, useEffect } from "react";
 import {
   View,
   FlatList,
-  Image,
   StyleSheet,
   TouchableOpacity,
   Text
@@ -11,6 +11,7 @@ import { useNavigation } from "@react-navigation/native";
 import { colors } from "../Styling/colors";
 import { scale } from "react-native-size-matters";
 import Back from "../Components/Back";
+import ShortBanner from "../Components/ShortBanner";
 import FavoritesManager from "../Utils/FavoritesManager";
 
 const FavoritesScreen = () => {
@@ -62,12 +63,13 @@ const FavoritesScreen = () => {
                   })
                 }
               >
-                <Image source={{ uri: item }} style={styles.image} />
+                <WallpaperImage uri={item} style={styles.image} thumbnail />
               </TouchableOpacity>
             )}
           />
         )}
       </View>
+      <ShortBanner />
     </View>
   );
 };

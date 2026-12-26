@@ -43,19 +43,19 @@ export default function GamesScreen() {
         {Platform.OS === 'android' && (
           <TouchableOpacity
             accessibilityRole="button"
-            accessibilityLabel="Play Jungle Run"
+            accessibilityLabel="Open Escape to Jungle levels"
             activeOpacity={0.9}
             style={styles.cardContainer}
-            onPress={() => navigation.navigate('JungleRunGame')}>
+            onPress={() => navigation.navigate('EscapeToJungleGame')}>
             <ImageBackground
-              source={require('../assets/game/jungle-run/cover.jpg')}
+              source={require('../assets/game/escape-to-jungle/cover.jpg')}
               style={[styles.imageBg, styles.jungleImage]}
               imageStyle={{borderRadius: scale(20)}}>
               <LinearGradient colors={['#0c2314ea', '#163a23aa', '#1f42200c']} start={{x: 0, y: 0.65}}
                 end={{x: 1, y: 0.35}} style={styles.cityGradient}>
                 <View style={styles.cityCopy}>
-                  <Text style={styles.jungleTitle} adjustsFontSizeToFit numberOfLines={1}>Jungle Run</Text>
-                  <Text style={styles.jungleSubtitle}>Race through the canopy</Text>
+                  <Text style={styles.jungleTitle} adjustsFontSizeToFit numberOfLines={1}>Escape to Jungle</Text>
+                  <Text style={styles.jungleSubtitle}>Solve the flooded gate</Text>
                 </View>
                 <View style={[styles.cityPlay, styles.junglePlay]}>
                   <Ionicons name="play" size={scale(17)} color="#192c1b" />

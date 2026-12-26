@@ -7,8 +7,8 @@ import {join as pathJoin, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const [tools, cache, scope] = process.argv.slice(2);
-if (!tools || !cache || (scope && scope !== '--environment-only')) {
-  throw new Error('Usage: node scripts/prepare_jungle_run_graphics.mjs <tools-directory> <source-cache> [--environment-only]');
+if (!tools || !cache || (scope && !['--environment-only', '--ranger-only'].includes(scope))) {
+  throw new Error('Usage: node scripts/prepare_jungle_run_graphics.mjs <tools-directory> <source-cache> [--environment-only | --ranger-only]');
 }
 const local = createRequire(resolve(tools, 'node_modules', 'wallflash-tools.cjs'));
 const {Document, NodeIO, getBounds} = local('@gltf-transform/core');
@@ -415,8 +415,11 @@ async function ranger() {
   const root = document.getRoot();
   const clip = root.listAnimations().find(animation => animation.getName().toLowerCase() === 'run');
   if (!clip || root.listSkins().length === 0) throw new Error('Missing explorer skeleton or run animation');
-  for (const animation of root.listAnimations()) if (animation !== clip) animation.dispose();
+  const walk = root.listAnimations().find(animation => animation.getName().toLowerCase() === 'walk');
+  if (!walk) throw new Error('Missing explorer walk animation');
+  for (const animation of root.listAnimations()) if (animation !== clip && animation !== walk) animation.dispose();
   clip.setName('Run');
+  walk.setName('Walk');
   optimizeTextures(document, 1024);
   const material = root.listMaterials()[0];
   const base = material.getBaseColorTexture();
@@ -434,21 +437,26 @@ async function ranger() {
 }
 
 try {
-  await forest();
-  await forest(true);
-  await waterAndCascade();
+  if (scope !== '--ranger-only') {
+    await forest();
+    await forest(true);
+    await waterAndCascade();
+  }
   if (!scope) {
     for (const zone of ['canopy','ruins']) for (const fork of [false,true]) await track(zone,fork);
     await patchDeck(false);
     await patchDeck(true);
     for (const name of ['block','root','beam','gap']) await hazard(name);
-    await ranger();
   }
+  if (!scope || scope === '--ranger-only') await ranger();
   const previous = JSON.parse(await readFile(resolve(assets,'manifest.json'),'utf8'));
   const generated = new Set(results.map(entry => entry.file));
   const retained = previous.filter(entry => !generated.has(entry.file) && (scope || entry.file === 'coin.glb'));
   for (const entry of results) await copyFile(pathJoin(temporary, entry.file), resolve(assets,entry.file));
-  await writeFile(resolve(assets,'manifest.json'), JSON.stringify([...results,...retained],null,2) + '\n');
+  const manifest = scope === '--ranger-only'
+    ? previous.map(entry => results.find(result => result.file === entry.file) ?? entry)
+    : [...results, ...retained];
+  await writeFile(resolve(assets,'manifest.json'), JSON.stringify(manifest,null,2) + '\n');
 } finally {
   await rm(temporary, {recursive:true, force:true});
 }
